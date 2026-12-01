@@ -85,6 +85,8 @@ export function WorkTemplateDialog({ open, onOpenChange, characters, preselect, 
   const [pendingDelete, setPendingDelete] = useState<WorkTemplate | null>(null);
   const [deleting, setDeleting] = useState(false);
   const id = useId();
+  // 「只看她」时先选好她；她不在有日程的几位里时（已经下线、是事务所的人）不预选。
+  const preselectable = preselect !== null && characters.some((character) => character.id === preselect);
 
   useEffect(() => {
     if (!open) return;
@@ -95,7 +97,7 @@ export function WorkTemplateDialog({ open, onOpenChange, characters, preselect, 
     setNote("");
     setCategory("practice");
     setLength(1);
-    setChosen(new Set(preselect ? [preselect] : []));
+    setChosen(new Set(preselectable && preselect ? [preselect] : []));
     setPendingDelete(null);
     getWorkTemplates().then(
       (read) => current && setTemplates(read),
@@ -104,7 +106,7 @@ export function WorkTemplateDialog({ open, onOpenChange, characters, preselect, 
     return () => {
       current = false;
     };
-  }, [open, preselect]);
+  }, [open, preselect, preselectable]);
 
   function toggle(characterId: string, on: boolean) {
     setChosen((read) => {
