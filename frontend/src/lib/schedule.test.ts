@@ -211,20 +211,25 @@ describe("一项工作能不能从某一格开始排", () => {
     expect(whyNot(board, evening, 1, 0)).toBe("已经过了");
   });
 
-  it("格子里有别的工作，保存过的和草稿都算，不管是谁的", () => {
-    expect(whyNot(board, one, 4, 1)).toBe("格子里有别的工作");
-    expect(whyNot(board, two, 4, 0)).toBe("格子里有别的工作");
-    expect(whyNot(board, one, 5, 1)).toBe("格子里有别的工作");
+  it("只有同一角色占着的格子才算；别人的工作不挡她", () => {
+    expect(whyNot(board, one, 4, 1)).toBeNull(); // hiori 的，不挡 mano
+    expect(whyNot(board, one, 5, 0)).toBe("格子里有别的工作"); // mano 的草稿 two
+    expect(whyNot(board, two, 4, 0)).toBeNull();
   });
 
   it("自己占着的格子不挡自己", () => {
     expect(whyNot(board, two, 5, 0)).toBeNull();
   });
 
-  it("占着某一格的是哪一项，保存过的还是草稿", () => {
-    expect(occupantOf(board, 4, 1)).toEqual({ placement: { job_id: "other", day: 4, slot: 1 }, job: other, isSaved: true });
-    expect(occupantOf(board, 5, 1)).toMatchObject({ job: two, isSaved: false });
-    expect(occupantOf(board, 5, 2)).toBeNull();
+  it("占着某一格的是哪一项，保存过的还是草稿；按角色找", () => {
+    expect(occupantOf(board, 4, 1, "hiori")).toEqual({
+      placement: { job_id: "other", day: 4, slot: 1 },
+      job: other,
+      isSaved: true,
+    });
+    expect(occupantOf(board, 5, 1, "mano")).toMatchObject({ job: two, isSaved: false });
+    expect(occupantOf(board, 5, 2, "mano")).toBeNull();
+    expect(occupantOf(board, 4, 1, "mano")).toBeNull();
   });
 });
 
@@ -255,10 +260,13 @@ describe("能从哪些格子开始、还能排几格、还有哪些待排", () =
     );
   });
 
-  it("还能排几格数这一周还没到、也没被占的格子", () => {
-    expect(freeSlots(board)).toBe(1);
-    expect(freeSlots({ ...board, drafts: [] })).toBe(2);
-    expect(freeSlots({ ...board, week: { ...board.week, id: NEXT, placements: [] }, drafts: [] })).toBe(21);
+  it("还能排几格数这一周还没到、也没被她占着的格子", () => {
+    expect(freeSlots(board, "mano")).toBe(1);
+    expect(freeSlots({ ...board, drafts: [] }, "mano")).toBe(2);
+    expect(
+      freeSlots({ ...board, week: { ...board.week, id: NEXT, placements: [] }, drafts: [] }, "mano"),
+    ).toBe(21);
+    expect(freeSlots(board, "hiori")).toBe(3);
   });
 
   it("待排是这周的工作去掉草稿和保存过的，按接口的顺序；模板又生成的那几份不进待排", () => {
@@ -392,33 +400,35 @@ describe("周视图一行一天怎么画", () => {
     now,
   };
 
-  it("多段的块占几格，后面的格子不再单列；块分做完、进行中、保存过、已开始的草稿、草稿", () => {
-    const rows = weekGrid(board, null);
-    expect(rows).toHaveLength(7);
-    expect(rows[0]).toEqual([
+  it("只画她的块；别人在同一格的安排不占她的格子", () => {
+    const mano = weekGrid(board, "mano");
+    expect(mano).toHaveLength(7);
+    expect(mano[1][0]).toEqual({
+      kind: "block",
+      occupant: occupantOf(board, 1, 0, "mano"),
+      state: "done",
+    });
+    // hiori 的 started 草稿在周一晚上，不挡 mano。
+    expect(mano[0]).toEqual([
       { kind: "empty", cell: { day: 0, slot: 0 }, when: "past" },
       { kind: "empty", cell: { day: 0, slot: 1 }, when: "past" },
-      { kind: "block", occupant: occupantOf(board, 0, 2), state: "started" },
+      { kind: "empty", cell: { day: 0, slot: 2 }, when: "past" },
     ]);
-    expect(rows[1].map((c) => (c.kind === "block" ? c.state : c.kind))).toEqual(["done", "empty"]);
-    expect(rows[2]).toEqual([
-      { kind: "empty", cell: { day: 2, slot: 0 }, when: "past" },
-      { kind: "block", occupant: occupantOf(board, 2, 1), state: "now" },
-      { kind: "empty", cell: { day: 2, slot: 2 }, when: "future" },
-    ]);
-    expect(rows[3].map((c) => (c.kind === "block" ? c.state : c.kind))).toEqual(["saved"]);
-    expect(rows[4].map((c) => (c.kind === "block" ? c.state : c.kind))).toEqual(["empty", "empty", "draft"]);
+    // hiori 的 later 在周四，也不挡 mano。
+    expect(mano[3].map((c) => (c.kind === "block" ? c.state : c.kind))).toEqual(["empty", "empty", "empty"]);
+    expect(mano[2][1]).toEqual({
+      kind: "block",
+      occupant: occupantOf(board, 2, 1, "mano"),
+      state: "now",
+    });
+    expect(mano[4].map((c) => (c.kind === "block" ? c.state : c.kind))).toEqual(["empty", "empty", "draft"]);
   });
 
-  it("只看她时别人的块换成占着的空位，待排也只剩她的", () => {
-    const rows = weekGrid(board, "hiori");
-    expect(rows[2]).toEqual([
-      { kind: "empty", cell: { day: 2, slot: 0 }, when: "past" },
-      { kind: "hidden", cell: { day: 2, slot: 1 } },
-      { kind: "empty", cell: { day: 2, slot: 2 }, when: "future" },
-    ]);
-    expect(rows[1].map((c) => c.kind)).toEqual(["hidden", "hidden", "empty"]);
-    expect(rows[3].map((c) => (c.kind === "block" ? c.state : c.kind))).toEqual(["saved"]);
+  it("换一位角色就是她自己的块，别人的块不在里面", () => {
+    const hiori = weekGrid(board, "hiori");
+    expect(hiori[0][2].kind === "block" && hiori[0][2].state).toBe("started");
+    expect(hiori[3][0].kind === "block" && hiori[3][0].state).toBe("saved");
+    expect(hiori[1][0].kind).toBe("empty");
     const pending = job("pending");
     const mine = job("mine", { character_id: "hiori" });
     expect([pending, mine, later].filter((j) => isShown(j, "hiori"))).toEqual([mine, later]);

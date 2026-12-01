@@ -12,6 +12,7 @@ import {
   monthCells,
   monthOf,
   nextEvent,
+  scheduleDayMarks,
   shiftMonth,
   todayIn,
 } from "@/lib/calendar";
@@ -54,6 +55,25 @@ const on = (date: string, d = data(), shown: CalendarKind[] = ALL) => eventsOn(d
 describe("某一天的事", () => {
   it("没事的日子什么都没有", () => {
     expect(on("2026-10-26")).toEqual([]);
+  });
+
+  it("日程按角色收成小圆点：一位一个，有一位保存过就是实心", () => {
+    const jobs = [
+      { character: MANO, name: "录音", isSaved: true },
+      { character: MANO, name: "外景", isSaved: false },
+      { character: MADOKA, name: "练习", isSaved: false },
+    ].map((job, n) => ({
+      kind: "schedule" as const,
+      job: {
+        date: "2026-10-26", character: job.character, jobId: `job-${n}`,
+        name: job.name, slotsText: "下午", isSaved: job.isSaved,
+      },
+    }));
+
+    expect(scheduleDayMarks(jobs)).toEqual([
+      { character: MANO, isSaved: true },
+      { character: MADOKA, isSaved: false },
+    ]);
   });
 
   it("两位同一天生日都列出来，按偶像顺序", () => {

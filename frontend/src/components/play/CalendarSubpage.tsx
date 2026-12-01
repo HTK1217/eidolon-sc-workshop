@@ -1,12 +1,11 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useEffect, useState } from "react";
 
 import { FailureNotice } from "@/components/app/FailureNotice";
 import { MarkedAvatar } from "@/components/app/MarkedAvatar";
 import { useDirectory, useWide } from "@/components/conversations/ConversationDirectory";
-import { HerStrip } from "@/components/play/HerStrip";
 import { PlayShell, PlaySubpageHeader } from "@/components/play/PlayShell";
 import { type CharacterOf, SaveBar, ScheduleWeek, type WeekNav } from "@/components/play/ScheduleWeek";
 import { useCalendar } from "@/components/play/useCalendar";
@@ -33,6 +32,7 @@ import {
   monthCells,
   monthOf,
   partsOf,
+  scheduleDayMarks,
   shiftMonth,
 } from "@/lib/calendar";
 import { type Failure, toFailure } from "@/lib/failure";
@@ -70,8 +70,9 @@ import {
 
 const t = copy.play.calendar;
 
-/** 手机上一格最多几个记号。 */
+/** 手机上一格最多几个记号；电脑上一排日程圆点最多几个（一周最多 7 位）。 */
 const CELL_MARKS = 4;
+const DOT_MARKS = 7;
 
 const FILTER_ICONS = {
   character: BirthdayIcon,
@@ -88,8 +89,8 @@ const FILTER_ICONS = {
  * 周视图是本周（和已发布的下周）的日程和待排（components/play/ScheduleWeek），有草稿时内容底部一条保存条；
  * 保存时服务器退回了哪几项，页上方说一句。周视图能往前翻到最早保存过日程的那一周，往周只看；每次进来先看本周（选的周不记）。
  * 月视图翻到哪个月，就取那一屏碰到的往周，把保存过的工作画进去。日程读到之前整页先写「正在读取」，免得先画月视图再跳成周视图。
- * 地址带着 `who`（对话页更多菜单的「她的日程」）时「只看她」：两种视图都只画她的日程和她的待排，页首下面一条
- * 「只看〇〇的日程」，点 ✕ 地址去掉 `who`。角色不存在、或日程关着时当作没有。
+ * 周视图上方是一排角色标签页，选中谁就只画她自己的排期和待排；地址带着 `who`（对话页更多菜单的「她的日程」）时
+ * 直接选中她，没有或认不出时选名单第一位。月视图看全部角色；月视图格子里日程按角色收成小圆点。
  * 好感度和礼物没开放时照常有。
  */
 export function CalendarSubpage({ who }: { who: string | null }) {
@@ -98,15 +99,17 @@ export function CalendarSubpage({ who }: { who: string | null }) {
   const [kept, setKept] = useState<{ userId: string; mode: CalendarMode } | null>(null);
   // 周视图选的那一周（周号）；null 是本周。
   const [chosenWeek, setChosenWeek] = useState<string | null>(null);
+  // 周视图正在看哪位角色；地址里的 `who` 变了就跟着换。
+  const [viewing, setViewing] = useState<string | null>(who);
   const [notice, setNotice] = useState<string | null>(null);
   const [failure, setFailure] = useState<Failure | null>(null);
   const [isSaving, setSaving] = useState(false);
   const isWide = useWide();
   const router = useRouter();
   const { account, characters } = useDirectory();
-  // 点过 ✕ 的「只看她」：地址换掉以前（重新渲染要等一下）就不再显示；地址里没有 `who` 以后忘掉。
-  const [dropped, setDropped] = useState<string | null>(null);
-  if (!who && dropped !== null) setDropped(null);
+  useEffect(() => {
+    setViewing(who);
+  }, [who]);
   const {
     calendar,
     hasHolidaysOf,
@@ -158,28 +161,34 @@ export function CalendarSubpage({ who }: { who: string | null }) {
     />
   ) : undefined;
   const byId = new Map((characters ?? []).map((character) => [character.id, character]));
-  const her = schedule.enabled && who !== null && who !== dropped ? byId.get(who) : undefined;
-  const herId = her?.id ?? null;
+  const idols = schedule.enabled
+    ? (characters ?? []).filter((character) => schedule.idols.includes(character.id))
+    : [];
+  const selectedId =
+    idols.find((character) => character.id === viewing)?.id ??
+    idols.find((character) => character.id === who)?.id ??
+    idols[0]?.id ??
+    null;
+  const selectCharacter = (characterId: string) => {
+    setViewing(characterId);
+    router.replace(`${playHref("calendar")}?${new URLSearchParams({ who: characterId })}`, { scroll: false });
+  };
   const failures = (
     <>
       {scheduleFailure && <FailureNotice failure={scheduleFailure} />}
       {pastFailure && <FailureNotice failure={pastFailure} />}
       {failure && <FailureNotice failure={failure} />}
-      {her && (
-        <HerStrip
-          character={her}
-          text={t.onlyHer(her.name)}
-          closeLabel={t.showAll}
-          onClose={() => {
-            setDropped(her.id);
-            router.replace(playHref("calendar"), { scroll: false });
-          }}
-        />
-      )}
     </>
   );
 
   if (mode === "week" && schedule.enabled && scheduleNow) {
+    if (!selectedId) {
+      return (
+        <PlayShell header={header(end)}>
+          <p className="text-body text-muted-foreground">{copy.play.loading}</p>
+        </PlayShell>
+      );
+    }
     const page = weekPage(chosenWeek, schedule, past);
     const weekId = page.id;
     const base = page.week;
@@ -251,9 +260,9 @@ export function CalendarSubpage({ who }: { who: string | null }) {
           nav={nav}
           characterOf={characterOf}
           calendar={data}
-          who={herId}
+          who={selectedId}
           isWide={isWide}
-          idols={(characters ?? []).filter((character) => schedule.idols.includes(character.id))}
+          idols={idols}
           templates={templates ?? []}
           onUseTemplate={useTemplate}
           onDrafts={(drafts) => keepDraftsOn(weekId, drafts)}
@@ -262,6 +271,7 @@ export function CalendarSubpage({ who }: { who: string | null }) {
             void readSchedule();
             void readTemplates();
           }}
+          onSelectCharacter={selectCharacter}
         />
       </PlayShell>
     );
@@ -275,7 +285,7 @@ export function CalendarSubpage({ who }: { who: string | null }) {
     ? []
     : calendarWeeks(schedule, past).map((week) => ({ week, drafts: draftsOn(week.id) }));
   const isDayRead = !schedule.enabled || !visible.includes("schedule") || !awaitsPast(day, schedule, past);
-  const jobs = dayJobs(weeks, (id) => byId.get(id) ?? null, herId).flatMap(known);
+  const jobs = dayJobs(weeks, (id) => byId.get(id) ?? null, null).flatMap(known);
   const withJobs: CalendarData<Character> = { ...data, jobs };
   const events = eventsOn(day, withJobs, visible);
   return (
@@ -477,7 +487,12 @@ function DayCell({
   isPicked: boolean;
   onPick: () => void;
 }) {
-  const { events: lines, more } = cellLines(events);
+  const marks = scheduleDayMarks(events);
+  const others = events.filter((event) => event.kind !== "schedule");
+  const { events: lines, more } = cellLines(others);
+  const shownMarks = marks.slice(0, CELL_MARKS);
+  const desktopMarks = marks.slice(0, DOT_MARKS);
+  const shownOthers = others.slice(0, Math.max(0, CELL_MARKS - shownMarks.length));
   return (
     <button
       type="button"
@@ -500,20 +515,36 @@ function DayCell({
           {partsOf(cell.date).day}
         </span>
         <span aria-hidden className="flex gap-0.5 px-0.5 md:hidden">
-          {events.slice(0, CELL_MARKS).map((event) => (
+          {shownMarks.map(({ character, isSaved }) => (
+            <span
+              key={character.id}
+              style={herVars(character.color)}
+              className={cn("size-1.5", herDot(isSaved))}
+            />
+          ))}
+          {shownOthers.map((event) => (
             <Mark key={eventKey(event)} event={event} />
           ))}
         </span>
         <span aria-hidden className="flex min-w-0 flex-col gap-0.5 max-md:hidden">
-          {lines.map((event) => (
-            <span
-              key={eventKey(event)}
-              style={event.kind === "schedule" ? herVars(event.job.character.color) : undefined}
-              className={cn(
-                "flex min-w-0 items-center gap-1 text-meta",
-                event.kind === "schedule" && event.job.isSaved && "rounded-sm bg-her-wall",
+          {marks.length > 0 && (
+            <span className="flex flex-wrap items-center gap-0.5">
+              {desktopMarks.map(({ character, isSaved }) => (
+                <span
+                  key={character.id}
+                  style={herVars(character.color)}
+                  className="flex size-3 items-center justify-center"
+                >
+                  <span className={cn("size-2", herDot(isSaved))} />
+                </span>
+              ))}
+              {marks.length > DOT_MARKS && (
+                <span className="text-meta text-muted-foreground">{t.moreDots(marks.length - DOT_MARKS)}</span>
               )}
-            >
+            </span>
+          )}
+          {lines.map((event) => (
+            <span key={eventKey(event)} className="flex min-w-0 items-center gap-1 text-meta">
               <EventIcon event={event} />
               <span className="truncate">{eventText(event)}</span>
             </span>

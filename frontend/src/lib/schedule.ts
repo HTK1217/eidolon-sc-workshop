@@ -174,15 +174,27 @@ export function timeOf(now: LocalNow, week: string, day: number, slot: number): 
   return slot < current ? "past" : slot === current ? "now" : "future";
 }
 
-/** 占着 `board` 上周几（`day`）第 `slot` 段的那一项；空着是 null。保存过的在草稿前面。 */
-export function occupantOf(board: Pick<Board, "week" | "drafts">, day: number, slot: number): Occupant | null {
+/** 占着 `board` 上周几（`day`）第 `slot` 段、属于 `character` 的那一项；空着是 null。保存过的在草稿前面。
+ * 别人的工作在同一个格子里不算占着她的。 */
+export function occupantOf(
+  board: Pick<Board, "week" | "drafts">,
+  day: number,
+  slot: number,
+  character: string,
+): Occupant | null {
   for (const [placements, isSaved] of [
     [board.week.placements, true],
     [board.drafts, false],
   ] as const) {
     for (const placement of placements) {
       const job = jobOf(board.week, placement.job_id);
-      if (job && placement.day === day && placement.slot <= slot && slot < placement.slot + job.length) {
+      if (
+        job &&
+        job.character_id === character &&
+        placement.day === day &&
+        placement.slot <= slot &&
+        slot < placement.slot + job.length
+      ) {
         return { placement, job, isSaved };
       }
     }
@@ -191,7 +203,7 @@ export function occupantOf(board: Pick<Board, "week" | "drafts">, day: number, s
 }
 
 /** `job` 能不能从 `board` 上周几（`day`）的第 `slot` 段开始排；不能就给一句原因（和后端一样）。先看当天放不放得下，
- * 再逐格看：已过、进行中、时段限制、格子里有别的工作（保存过的和草稿都算，自己占着的不算）。 */
+ * 再逐格看：已过、进行中、时段限制、她自己那一格里有别的工作（保存过的和草稿都算，自己占着的不算）。 */
 export function whyNot(board: Board, job: Job, day: number, slot: number): string | null {
   if (slot + job.length > SLOTS.length) {
     return job.length === SLOTS.length ? t.reasons.wholeDayFromMorning : t.reasons.noRoomThatDay;
@@ -201,7 +213,7 @@ export function whyNot(board: Board, job: Job, day: number, slot: number): strin
     if (when === "past") return t.reasons.past;
     if (when === "now") return t.reasons.underWay;
     if (job.slots && !job.slots.includes(SLOTS[s])) return t.reasons.onlyIn(slotList(job.slots));
-    const occupant = occupantOf(board, day, s);
+    const occupant = occupantOf(board, day, s, job.character_id);
     if (occupant && occupant.job.id !== job.id) return t.reasons.taken;
   }
   return null;
@@ -221,10 +233,12 @@ export function startsFor(board: Board, job: Job): Cell[] {
   return CELLS.filter(({ day, slot }) => whyNot(board, job, day, slot) === null);
 }
 
-/** 「还能排 n 格」：`board` 这一周还没到、也没被占的格子有几个。 */
-export function freeSlots(board: Board): number {
+/** 「还能排 n 格」：`board` 这一周还没到、也没被她占着的格子有几个。 */
+export function freeSlots(board: Board, character: string): number {
   return CELLS.filter(
-    ({ day, slot }) => timeOf(board.now, board.week.id, day, slot) === "future" && !occupantOf(board, day, slot),
+    ({ day, slot }) =>
+      timeOf(board.now, board.week.id, day, slot) === "future" &&
+      !occupantOf(board, day, slot, character),
   ).length;
 }
 
@@ -282,7 +296,7 @@ function slotsText(placement: Placement, job: Job): string {
 }
 
 /** 月视图上的日程：`weeks`（本周和已发布的下周，各带这台设备上的草稿）里保存过的和草稿，按日期、时间段排；
- * `who` 不是 null 时只留她的（「只看她」）。`characterOf` 给角色。 */
+ * `who` 不是 null 时只留她的（月视图传 null 看全部）。`characterOf` 给角色。 */
 export function dayJobs<C>(
   weeks: readonly Pick<Board, "week" | "drafts">[],
   characterOf: (id: string) => C,
@@ -374,11 +388,10 @@ export function expiry(board: Board): { text: string; isTonight: boolean } {
 /** 一个工作块：保存过的做完了（每一格都已过）、正在进行、还没开始；草稿已经开始了（存不了）、还没开始。 */
 export type BlockState = "done" | "now" | "saved" | "started" | "draft";
 
-/** 周视图的一格：一个工作块（横跨它占的几段）、一个空格（已过、进行中或还没到），或者「只看她」时别人占着的一格。 */
+/** 周视图的一格：一个工作块（横跨它占的几段），或者一个空格（已过、进行中或还没到）；只属于正在看的这位角色。 */
 export type GridItem =
   | { kind: "block"; occupant: Occupant; state: BlockState }
-  | { kind: "empty"; cell: Cell; when: When }
-  | { kind: "hidden"; cell: Cell };
+  | { kind: "empty"; cell: Cell; when: When };
 
 /** 日程里写她的地方（周视图的块、点格子的抽屉、月视图的清单）用的名字：短名，没有时全名。 */
 export function shortName(character: { name: string; short_name: string | null }): string {
@@ -390,32 +403,30 @@ export function herScheduleHref(characterId: string): string {
   return `${playHref("calendar")}?${new URLSearchParams({ who: characterId })}`;
 }
 
-/** 日历子页地址里「只看她」的角色 id；没有 `who`（或者不止一个、是空的）是看全部。是不是真有这位角色由子页判断。 */
+/** 日历子页地址里要看的角色 id；没有 `who`（或者不止一个、是空的）时周视图选名单第一位。是不是真有这位角色由子页判断。 */
 export function calendarWho(query: Record<string, string | string[] | undefined>): string | null {
   const { who } = query;
   return typeof who === "string" && who !== "" ? who : null;
 }
 
-/** 「只看她」：`who` 是她的角色 id 时只留她的工作，null 时都留。 */
+/** 只留她的：`who` 是她的角色 id 时只留她的工作，null 时都留。 */
 export function isShown(job: Job, who: string | null): boolean {
   return who === null || job.character_id === who;
 }
 
-/** 周视图的 7 行（周一起），每行按哪一段排：多段的块只在开始的那一段出现一次；`who` 不是 null 时别人的块换成占着的空位。 */
-export function weekGrid(board: Board, who: string | null): GridItem[][] {
+/** 周视图的 7 行（周一起），每行按哪一段排：多段的块只在开始的那一段出现一次；只画 `who` 的块，
+ * 别人在同一格的工作不影响她的格子。 */
+export function weekGrid(board: Board, who: string): GridItem[][] {
   return Array.from({ length: DAYS }, (_, day) => {
     const row: GridItem[] = [];
     for (let slot = 0; slot < SLOTS.length; ) {
-      const occupant = occupantOf(board, day, slot);
+      const occupant = occupantOf(board, day, slot, who);
       if (!occupant) {
         row.push({ kind: "empty", cell: { day, slot }, when: timeOf(board.now, board.week.id, day, slot) });
         slot += 1;
-      } else if (isShown(occupant.job, who)) {
+      } else {
         row.push({ kind: "block", occupant, state: blockState(board, occupant) });
         slot = occupant.placement.slot + occupant.job.length;
-      } else {
-        row.push({ kind: "hidden", cell: { day, slot } });
-        slot += 1;
       }
     }
     return row;
@@ -446,7 +457,9 @@ export function draftsOf(week: Week, stored: readonly Placement[]): Placement[] 
       Number.isInteger(placement.slot) &&
       placement.slot >= 0 &&
       placement.slot + job.length <= SLOTS.length &&
-      cellsOf(placement, job).every(({ day, slot }) => !occupantOf({ week, drafts: kept }, day, slot));
+      cellsOf(placement, job).every(
+        ({ day, slot }) => !occupantOf({ week, drafts: kept }, day, slot, job.character_id),
+      );
     if (fits) kept.push(placement);
   }
   return kept;

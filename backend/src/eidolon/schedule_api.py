@@ -1,11 +1,13 @@
 """Schedules over HTTP (GLOSSARY.md「日程」), for users who agreed to the terms: the user's
 week and the next once published at `/api/schedule`, the week's jobs drawn as first read;
 saving jobs into a week at `/api/schedule/weeks/{week}`, the week named by its Monday's date;
-the user's weeks gone, to look at, at `/api/schedule/weeks?from=YYYY-MM-DD&to=YYYY-MM-DD`, as
-many as `PAST_AT_ONCE` at a time. All in the producer's time zone, their profile's, else
-their device's (`X-Timezone`). What is saved cannot be changed or taken back: there is no
-route to. While schedules are off, reading their week says so, and reading weeks gone and
-saving are refused with 409 and `schedule_closed`."""
+a placement still to come moved at `PATCH /api/schedule/weeks/{week}/{job_id}` and taken back
+at `DELETE` of it; one more job of a work template at `POST .../{week}/templates`; the user's
+weeks gone, to look at, at `/api/schedule/weeks?from=YYYY-MM-DD&to=YYYY-MM-DD`, as many as
+`PAST_AT_ONCE` at a time. All in the producer's time zone, their profile's, else their
+device's (`X-Timezone`). Once any slot of a placement has begun it cannot be moved or taken
+back. While schedules are off, reading their week says so, and saving, changing, minting and
+reading weeks gone are refused with 409 and `schedule_closed`."""
 
 from datetime import date
 

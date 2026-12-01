@@ -54,6 +54,22 @@ export type CalendarEvent<C> =
   | { kind: "holiday"; name: string }
   | { kind: "schedule"; job: DayJob<C> };
 
+/** A day's schedules as the month view marks them: one mark for each character with any job
+ * that day, saved when at least one of hers is saved, a draft when only drafts. */
+export type ScheduleDayMark<C> = { character: C; isSaved: boolean };
+
+/** One mark for each character with a job among `events`, in the order she first appears;
+ * her mark is saved if any of her jobs that day is. */
+export function scheduleDayMarks<C>(events: readonly CalendarEvent<C>[]): ScheduleDayMark<C>[] {
+  const byCharacter = new Map<C, boolean>();
+  for (const event of events) {
+    if (event.kind !== "schedule") continue;
+    const { character } = event.job;
+    byCharacter.set(character, (byCharacter.get(character) ?? false) || event.job.isSaved);
+  }
+  return [...byCharacter].map(([character, isSaved]) => ({ character, isSaved }));
+}
+
 /** The kinds there are: no 「我的生日」 while the producer has no birthday, no 「日程」 while
  * schedules are off. */
 export function calendarKinds(producerBirthday: Birthday | null, hasSchedule: boolean): CalendarKind[] {

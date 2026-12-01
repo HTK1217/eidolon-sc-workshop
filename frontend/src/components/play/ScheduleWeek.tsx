@@ -1,6 +1,6 @@
 "use client";
 
-import { type CSSProperties, Fragment, type ReactNode, useState } from "react";
+import { type CSSProperties, Fragment, type ReactNode, useEffect, useState } from "react";
 
 import { MarkedAvatar } from "@/components/app/MarkedAvatar";
 import { FailureNotice } from "@/components/app/FailureNotice";
@@ -99,8 +99,8 @@ function herStyle({ color }: ScheduledCharacter): CSSProperties | undefined {
  * 手机上周视图在上、待排在下：点空格、点待排一项、点工作块各弹一个底部抽屉。
  * 本周的工作没发布时格子的位置写一句「本周的工作北京时间周一 0:00 发布」，不显示待排。
  * 往周（`isPast`）只看：只有保存过的块（都是做完了的），没有待排；一项也没有时格子的位置写「这周没有排日程」
- * （只看她时「这周没有她的日程」）；还没读到（`board` 是 null）时写「正在读取」。
- * `who` 是「只看她」的角色 id（null 是全部）：只画她的块和她的待排，别人占着的格子是空着的灰格。
+ * （「这周没有她的日程」）；还没读到（`board` 是 null）时写「正在读取」。
+ * `who` 是正在看的那位角色：只画她的块、她的待排和她的模板；别人在同一格的工作不显示、也不挡她。
  */
 export function ScheduleWeek({
   week,
@@ -117,6 +117,7 @@ export function ScheduleWeek({
   onDrafts,
   onScheduleChanged,
   onTemplatesChanged,
+  onSelectCharacter,
 }: {
   /** 看的是哪一周（周号）。 */
   week: string;
@@ -128,9 +129,10 @@ export function ScheduleWeek({
   characterOf: CharacterOf;
   /** 行首的节假日和角色生日从这里来。 */
   calendar: CalendarData<Character>;
-  who: string | null;
+  /** 正在看的那位角色。 */
+  who: string;
   isWide: boolean;
-  /** 有日程的角色，按偶像顺序：自定义工作能给他们。 */
+  /** 有日程的角色，按偶像顺序：周视图上方的角色标签页。 */
   idols: readonly Character[];
   /** 制作人的工作模板：可反复取用。 */
   templates: readonly WorkTemplate[];
@@ -141,6 +143,8 @@ export function ScheduleWeek({
   onScheduleChanged: () => void;
   /** 新建或删掉工作模板以后重读日程。 */
   onTemplatesChanged: () => void;
+  /** 换一位角色看她的排期。 */
+  onSelectCharacter: (characterId: string) => void;
 }) {
   // 电脑上选中的待排；手机上打开着的抽屉（收起的动画里内容不消失，所以收起时只改 `open`）。
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -154,14 +158,27 @@ export function ScheduleWeek({
   const [changing, setChanging] = useState(false);
   const [actionFailure, setActionFailure] = useState<Failure | null>(null);
 
+  // 换一位角色时，上一位选中的待排和打开的抽屉都不再算数，免得把她的工作放进别人的表里。
+  useEffect(() => {
+    setSelectedId(null);
+    setCellSheet(null);
+    setJobSheet(null);
+    setBlockSheet(null);
+    setMoveSheet(null);
+    setCancelSheet(null);
+    setActionFailure(null);
+  }, [who]);
+
   const range = t.range(dateText(week), dateText(addDays(week, 6)));
   const heading = <WeekHeading range={range} nav={nav} />;
+  const tabs = <CharacterTabs characters={idols} who={who} onSelect={onSelectCharacter} />;
   const label = nav.title ?? range;
   if (board === null || (isPast && !hasSavedShown(board.week, who))) {
     return (
       <section aria-label={label} className="flex min-w-0 flex-col gap-3">
         {heading}
-        <InPlaceOfGrid text={board === null ? copy.play.loading : who === null ? t.emptyWeek : t.emptyWeekHers} />
+        {tabs}
+        <InPlaceOfGrid text={board === null ? copy.play.loading : t.emptyWeekHers} />
       </section>
     );
   }
@@ -173,7 +190,7 @@ export function ScheduleWeek({
     isPublished && !isPast
       ? templates.flatMap((template) =>
           template.character_ids
-            .filter((id) => who === null || id === who)
+            .filter((id) => id === who)
             .map((id) => ({ template, character: characterOf(id) })),
         )
       : [];
@@ -260,6 +277,7 @@ export function ScheduleWeek({
       pending={pending}
       characterOf={characterOf}
       selectedId={selected?.id ?? null}
+      who={who}
       onNewJob={() => setTemplatesOpen(true)}
       onJob={(job) =>
         isWide ? setSelectedId(job.id === selectedId ? null : job.id) : setJobSheet({ value: job, open: true })
@@ -280,6 +298,7 @@ export function ScheduleWeek({
       )}
       <section aria-label={label} className="flex min-w-0 flex-1 flex-col gap-3">
         {heading}
+        {tabs}
         {actionFailure && <FailureNotice failure={actionFailure} />}
         {isPublished ? (
           grid
@@ -376,7 +395,7 @@ function InPlaceOfGrid({ text }: { text: string }) {
 
 /**
  * 「我的工作」：制作人的工作模板，一条模板给每位绑着的角色一行；点一下就为这一周生成一份新的，接着去点亮起的格子。
- * 不占待排的项目数，也不会因为排过就消失；放进「只看她」时只留她的那几行。
+ * 不占待排的项目数，也不会因为排过就消失；只列选中角色绑着的模板。
  */
 function TemplateBin({
   rows,
@@ -450,6 +469,45 @@ function dateText(date: string): string {
   return copy.play.calendar.date(month, day);
 }
 
+/** 周视图上方的一排角色：选中谁就看谁自己的 21 格和她的待排；手机上一排横滑。 */
+function CharacterTabs({
+  characters,
+  who,
+  onSelect,
+}: {
+  characters: readonly Character[];
+  who: string;
+  onSelect: (characterId: string) => void;
+}) {
+  return (
+    <div
+      role="tablist"
+      aria-label={t.characterPicker}
+      className="flex flex-wrap gap-1 pb-1 max-md:flex-nowrap max-md:overflow-x-auto"
+    >
+      {characters.map((character) => {
+        const selected = character.id === who;
+        return (
+          <button
+            key={character.id}
+            type="button"
+            role="tab"
+            aria-selected={selected}
+            onClick={() => onSelect(character.id)}
+            className={cn(
+              "flex shrink-0 items-center gap-1 rounded-xl px-2 py-1 outline-none focus-visible:ring-3 focus-visible:ring-ring/50",
+              selected ? "bg-muted" : "hover:bg-muted/60",
+            )}
+          >
+            <MarkedAvatar name={character.name} src={character.avatar_url} size="sm" />
+            <span className="text-subtitle">{shortName(character)}</span>
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
 /**
  * 一周的格子：表头「上午 6–12」「下午 12–18」「晚上 18–24」，一行一天，行首周几、日期（今天的圆底）和当天的节假日、
  * 角色生日。空的还没到的格子描边；已过、进行中的空格铺 `bg-muted/40` 写「已过」「进行中」、不能点。
@@ -467,7 +525,7 @@ function WeekGrid({
   onCancel,
 }: {
   board: Board;
-  who: string | null;
+  who: string;
   characterOf: CharacterOf;
   calendar: CalendarData<Character>;
   /** 电脑上选中的待排；没选是 null。 */
@@ -562,7 +620,7 @@ function DayHead({
   );
 }
 
-/** 一格：工作块、别人占着的灰格（只看她时）、或者空格。 */
+/** 一格：工作块，或者空格。 */
 function GridCell({
   item,
   board,
@@ -601,7 +659,6 @@ function GridCell({
       />
     );
   }
-  if (item.kind === "hidden") return <span className={cn("min-h-16 rounded-lg bg-muted/40", isDim && "opacity-50")} />;
   const { cell, when } = item;
   if (when !== "future") {
     return (
@@ -762,6 +819,7 @@ function Pending({
   pending,
   characterOf,
   selectedId,
+  who,
   onNewJob,
   onJob,
 }: {
@@ -769,11 +827,13 @@ function Pending({
   pending: Job[];
   characterOf: CharacterOf;
   selectedId: string | null;
+  who: string;
   onNewJob: () => void;
   onJob: (job: Job) => void;
 }) {
   const { text, isTonight } = expiry(board);
   const groups = Map.groupBy(pending, (job) => job.character_id);
+  const hasJobs = board.week.jobs.some((job) => job.character_id === who);
   return (
     <section aria-labelledby="schedule-pending" className="flex flex-col gap-3">
       <div className="flex flex-col gap-1">
@@ -786,12 +846,12 @@ function Pending({
           </Button>
         </div>
         <p className="text-subtitle text-muted-foreground">
-          {t.pending.left(freeSlots(board))} ·{" "}
+          {t.pending.left(freeSlots(board, who))} ·{" "}
           <span className={cn(isTonight && "font-medium text-foreground")}>{text}</span>
         </p>
       </div>
       {pending.length === 0 ? (
-        <p className="text-body text-muted-foreground">{t.pending.allPlaced}</p>
+        <p className="text-body text-muted-foreground">{hasJobs ? t.pending.allPlaced : t.pending.noJobs}</p>
       ) : (
         <ul className="flex flex-col gap-3">
           {[...groups].map(([characterId, jobs]) => {

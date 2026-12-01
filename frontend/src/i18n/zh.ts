@@ -2230,6 +2230,8 @@ export const zh = {
       weekHeads: ["一", "二", "三", "四", "五", "六", "日"],
       /** 电脑上一格超过三件时的第三行。 */
       more: (n: number) => `还有 ${n} 项`,
+      /** 月视图的日程圆点放不下时后面的「+n」。 */
+      moreDots: (n: number) => `+${n}`,
       /** 格子的读屏名字：「10月27日 周二，2 项」。 */
       cell: (date: string, events: number) => (events > 0 ? `${date}，${events} 项` : date),
       /** 「只看她」时页首下面那一条，和看全部的 ✕。 */
@@ -2242,6 +2244,8 @@ export const zh = {
     schedule: {
       /** 周几，0 是周一。 */
       weekdays: ["周一", "周二", "周三", "周四", "周五", "周六", "周日"],
+      /** 周视图上方角色标签页的读屏名字。 */
+      characterPicker: "看谁的排期",
       /** 四类工作，图标的读屏名字。 */
       categories: { practice: "练习", appearance: "出镜", business: "事务", private: "私人" },
       /** 三个时间段的名字，和周视图的表头。 */
@@ -2291,6 +2295,7 @@ export const zh = {
         length: (n: number) => `${n} 段`,
         only: (slots: string) => `只能${slots}`,
         allPlaced: "本周的工作都排好了",
+        noJobs: "这周没有她的工作",
       },
       /** 手机上点了草稿块的抽屉。 */
       takeBack: "拿回待排",
