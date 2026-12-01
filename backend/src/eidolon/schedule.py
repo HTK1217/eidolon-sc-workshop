@@ -20,10 +20,12 @@ before 6 are in none. Their week takes the jobs of the week of the same name: we
 Beijing, the next is published on their Sunday already; east of it, their Monday begins
 before their week is published. A job is placed at a day of the week and the slot it starts
 in, taking as many slots in a row as it is long, within the day; kept so, not as a time, so
-that it stays on the same day and slot should the producer move. Each slot holds one job,
-whoever's; a slot begun or past takes none (`why_not`). Placing is saving: a placement may
-be moved or taken back while every slot of it is still to come, and then it is kept; a job
-taken back returns to the pending list. The browser keeps the drafts.
+that it stays on the same day and slot should the producer move. Each character's schedule
+has its own slots: one of her jobs takes a slot of hers, and another character may have her
+own job in the same slot; a slot begun or past takes none for that character (`why_not`).
+Placing is saving: a placement may be moved or taken back while every slot of it is still to
+come, and then it is kept; a job taken back returns to the pending list. The browser keeps
+the drafts.
 
 **Weeks gone.** The producer reads back their weeks before this one where they are, as many
 as `PAST_AT_ONCE` at a time (`past`): only to look at, each with what they saved of it and the
@@ -447,7 +449,8 @@ def why_not(
     taken: Callable[[int, int], bool],
 ) -> str | None:
     """Why `job` cannot start at the slot of the day, or None if it can, as the browser
-    tells it: `when_of` a day's slot is, and whether one is `taken` by another job."""
+    tells it: `when_of` a day's slot is, and whether one is `taken` by another job of the
+    same character."""
     if slot + job.length > len(SLOTS):
         return WHOLE_DAY_FROM_MORNING if job.length == len(SLOTS) else NO_ROOM_THAT_DAY
     for s in range(slot, slot + job.length):
@@ -654,9 +657,9 @@ class Schedules:
         device_timezone: str | None,
     ) -> Saved:
         """Save each of `placements` in the user's `week` that can be, in order, so that
-        each finds the slots taken by those saved before it; hand back the others, with why.
-        In one transaction, so that two saving at once take a slot once. Raises
-        ScheduleClosed while schedules are off."""
+        each finds the slots of its own character taken by those saved before it; hand back
+        the others, with why. In one transaction, so that two saving into the same slot at
+        once save one of them. Raises ScheduleClosed while schedules are off."""
         if not self._is_on():
             raise ScheduleClosed()
         return await self._db.write(
@@ -854,7 +857,12 @@ class Schedules:
             jobs = {j.id: j for j in _jobs(db, week, user_id)}
         placed = _placements(db, user_id, week)
         saved_ids = {p.job_id for p in placed}
-        taken = {cell for p in placed for cell in _cells(p, jobs[p.job_id])}
+        # Each character keeps her own slots: only her jobs take a cell from her.
+        taken = {
+            (jobs[p.job_id].character_id, day, slot)
+            for p in placed if p.job_id in jobs
+            for day, slot in _cells(p, jobs[p.job_id])
+        }
         saved: list[Placement] = []
         returned: list[tuple[Placement, str]] = []
         for p in placements:
@@ -869,7 +877,7 @@ class Schedules:
                 why = why_not(
                     job, p.day, p.slot,
                     lambda day, slot: time_of(local, this_week, week, day, slot),
-                    lambda day, slot: (day, slot) in taken,
+                    lambda day, slot: (job.character_id, day, slot) in taken,
                 )
             if why is not None:
                 returned.append((p, why))
@@ -882,7 +890,7 @@ class Schedules:
             )
             saved.append(p)
             saved_ids.add(p.job_id)
-            taken.update(_cells(p, job))
+            taken.update((job.character_id, day, slot) for day, slot in _cells(p, job))
         return Saved(saved, returned)
 
     def _mint(
@@ -997,13 +1005,14 @@ class Schedules:
             return None
         _, job, placements, jobs, local, this_week = editable
         taken = {
-            cell for p in placements if p.job_id != job_id
-            for cell in _cells(p, jobs[p.job_id]) if p.job_id in jobs
+            (jobs[p.job_id].character_id, day, slot)
+            for p in placements if p.job_id != job_id and p.job_id in jobs
+            for day, slot in _cells(p, jobs[p.job_id])
         }
         why = why_not(
             job, day, slot,
             lambda d, s: time_of(local, this_week, week, d, s),
-            lambda d, s: (d, s) in taken,
+            lambda d, s: (job.character_id, d, s) in taken,
         )
         if why is not None:
             raise PlacementLocked(why)
