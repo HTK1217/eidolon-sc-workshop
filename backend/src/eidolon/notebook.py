@@ -199,7 +199,7 @@ def _copy(
             ).fetchall()
         }
         added = sum(1 for note in notes if note.topic not in existing)
-        if len(existing) + added > MAX_NOTES:
+        if added > 0 and len(existing) + added > MAX_NOTES:
             raise NotebookError(f"每位角色最多 {MAX_NOTES} 条笔记，删掉一些再复制")
         for note in notes:
             db.execute(
