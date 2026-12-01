@@ -1,23 +1,20 @@
 @echo off
-chcp 65001 >nul
 setlocal enabledelayedexpansion
-
 set "FOUND="
 for %%p in (8000 3000) do (
   for /f "tokens=5" %%a in ('netstat -ano ^| findstr /R /C:":%%p .*LISTENING"') do (
     if not defined K_%%a (
       set "K_%%a=1"
       set "FOUND=1"
-      echo ç»“æŸç«¯å£ %%p ä¸Šçš„è¿›ç¨‹ PID %%a
-      taskkill /F /PID %%a >nul 2>&1
+      echo ½áÊø¶Ë¿Ú %%p ÉÏµÄ½ø³Ì PID %%a
+      powershell -NoProfile -Command "Stop-Process -Id %%a -Force -ErrorAction SilentlyContinue"
     )
   )
 )
-
 if not defined FOUND (
-  echo 3000 å’Œ 8000 ä¸Šéƒ½æ²¡æœ‰åœ¨ç›‘å¬ï¼ŒæœåŠ¡å¯èƒ½å·²ç»åœäº†ã€‚
+  echo 3000 ºÍ 8000 ÉÏ¶¼Ã»ÓÐÔÚ¼àÌý£¬·þÎñ¿ÉÄÜÒÑ¾­Í£ÁË¡£
 ) else (
   echo.
-  echo å·²åœæ­¢ã€‚
+  echo ÒÑÍ£Ö¹¡£
 )
-timeout /t 3 >nul
+ping -n 4 127.0.0.1 >nul

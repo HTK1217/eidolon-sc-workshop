@@ -1,18 +1,28 @@
 @echo off
-chcp 65001 >nul
 setlocal
-set "PATH=C:\Program Files\Git\cmd;%LOCALAPPDATA%\Microsoft\WinGet\Links;C:\Program Files\nodejs;%PATH%"
-set "PYTHONIOENCODING=utf-8"
 set "ROOT=%~dp0"
+set "PATH=%LOCALAPPDATA%\Microsoft\WinGet\Links;C:\Program Files\Git\cmd;C:\Program Files\nodejs;%PATH%"
 
-echo å¯åŠ¨ Eidolon-SC ...
-echo   åŽç«¯ http://localhost:8000
-echo   å‰ç«¯ http://localhost:3000
+where uv >nul 2>&1 || (
+  echo [´íÎó] ÕÒ²»µ½ uv£¬ÇëÈ·ÈÏËü×°ÔÚ %LOCALAPPDATA%\Microsoft\WinGet\Links
+  pause
+  exit /b 1
+)
+where npm >nul 2>&1 || (
+  echo [´íÎó] ÕÒ²»µ½ npm£¬ÇëÈ·ÈÏ Node.js ×°ÔÚ C:\Program Files\nodejs
+  pause
+  exit /b 1
+)
+
+echo.
+echo   Eidolon-SC
+echo   ºó¶Ë http://localhost:8000
+echo   Ç°¶Ë http://localhost:3000
 echo.
 
-start "eidolon åŽç«¯ :8000" cmd /k "cd /d %ROOT%backend && uv run --env-file=..\.env eidolon serve"
-timeout /t 4 >nul
-start "eidolon å‰ç«¯ :3000" cmd /k "cd /d %ROOT%frontend && set BACKEND_URL=http://localhost:8000 && npm run start"
+start "eidolon backend :8000" /D "%ROOT%backend" cmd /k uv run --env-file=../.env eidolon serve
+ping -n 6 127.0.0.1 >nul
+start "eidolon frontend :3000" /D "%ROOT%frontend" cmd /k "set BACKEND_URL=http://localhost:8000&& npm run start"
 
-echo ä¸¤ä¸ªçª—å£éƒ½å¼€ç€äº†ï¼Œå…³æŽ‰çª—å£å³åœæ­¢ã€‚
-timeout /t 3 >nul
+echo Á½¸ö´°¿ÚÒÑ´ò¿ª¡£¹Ø±Õ´°¿Ú¼´Í£Ö¹·þÎñ£¬»òÓÃ Í£Ö¹.cmd¡£
+ping -n 4 127.0.0.1 >nul
