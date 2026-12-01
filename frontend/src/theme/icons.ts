@@ -19,6 +19,9 @@ export { CloudDrizzle as UnwellIcon } from "lucide-react";
 // 记忆页、设置页用的图标（ticket 06）。
 export { Trash2 as TrashIcon } from "lucide-react";
 
+// 工作笔记本：新建、编辑、复制。
+export { Copy as CopyIcon, Pencil as EditIcon, Plus as PlusIcon } from "lucide-react";
+
 // 看板长列表底下的「展开全部」「收起」。
 export { ChevronDown as ShowMoreIcon, ChevronUp as ShowLessIcon } from "lucide-react";
 
@@ -121,9 +124,10 @@ export { Sparkles as DrawIcon, Sparkles as RareIcon } from "lucide-react";
 export { ArrowRight as BecomesIcon } from "lucide-react";
 export { Cookie as FoodIcon, CupSoda as DrinkIcon, Flower2 as FlowerIcon, Gem as TrinketIcon } from "lucide-react";
 
-// 设置一级的各类（档案、记忆、统计、通话用 PhoneIcon、搭话、周期、外观、自带密钥、登录与数据、数据包、关于）和「关于」上面的「赞赏」；「关于」里新标签页打开的链接行尾的外链图标。
+// 设置一级的各类（档案、记忆、工作笔记本、统计、通话用 PhoneIcon、搭话、周期、外观、自带密钥、登录与数据、数据包、关于）和「关于」上面的「赞赏」；「关于」里新标签页打开的链接行尾的外链图标。
 export {
   BookHeart as MemoriesIcon,
+  NotebookPen as NotebookIcon,
   CalendarSync as CyclesIcon,
   HandHeart as SponsorIcon,
   ChartColumn as StatsIcon,

@@ -990,6 +990,59 @@ export async function expectNoContent(res: Response): Promise<void> {
   if (!res.ok) await json(res);
 }
 
+/** One line of a character's work notebook: the topic she matches in a turn, and what
+ * she is to do when it comes up. */
+export type NotebookNote = { id: string; topic: string; body: string };
+
+/** One character's notebook, oldest note first. */
+export type Notebook = { character_id: string; notes: NotebookNote[] };
+
+/** One character's notebook; each character has one of her own, out of the others' sight. */
+export async function getNotebook(characterId: string): Promise<Notebook> {
+  return json(await api(`/api/notebook?character=${encodeURIComponent(characterId)}`));
+}
+
+/** Keep a note under `topic`; one already there under the same topic is replaced. */
+export async function saveNotebookNote(characterId: string, topic: string, body: string): Promise<NotebookNote> {
+  return json(
+    await api("/api/notebook", {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ character_id: characterId, topic, body }),
+    }),
+  );
+}
+
+export async function deleteNotebookNote(characterId: string, noteId: string): Promise<void> {
+  await expectNoContent(
+    await api(
+      `/api/notebook/${encodeURIComponent(noteId)}?character=${encodeURIComponent(characterId)}`,
+      { method: "DELETE" },
+    ),
+  );
+}
+
+/** Copy some (or all, when `noteIds` is null) of one notebook's notes into each of
+ * `toCharacterIds`; returns how many notes were copied in all. */
+export async function copyNotebook(
+  sourceCharacterId: string,
+  toCharacterIds: string[],
+  noteIds: string[] | null = null,
+): Promise<number> {
+  const body = await json<{ copied: number }>(
+    await api("/api/notebook/copy", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        source_character_id: sourceCharacterId,
+        to_character_ids: toCharacterIds,
+        ...(noteIds ? { note_ids: noteIds } : {}),
+      }),
+    }),
+  );
+  return body.copied;
+}
+
 export async function listCharacters(): Promise<Character[]> {
   return json(await api("/api/characters"));
 }

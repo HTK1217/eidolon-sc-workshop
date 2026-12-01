@@ -9,6 +9,7 @@ import { DataPackageSettings } from "@/components/DataPackageSettings";
 import { DeleteAccount } from "@/components/DeleteAccount";
 import { MemoriesSettings } from "@/components/MemoriesSettings";
 import { MomentsSettings } from "@/components/MomentsSettings";
+import { NotebookSettings } from "@/components/settings/NotebookSettings";
 import { OwnKeysSettings } from "@/components/OwnKeysSettings";
 import { ProducerProfileSettings } from "@/components/ProducerProfileSettings";
 import { ReachOutsSettings } from "@/components/ReachOutsSettings";
@@ -21,6 +22,7 @@ import type { SettingsCategory } from "@/lib/settingsCategory";
 /** 各类二级页面的内容，按 spec「设置：二级」。记忆和统计自己带页首末端的「清空」「分享」，整页由它们画。 */
 const PANELS: Record<Exclude<SettingsCategory, "memories" | "stats">, ReactNode> = {
   profile: <ProducerProfileSettings />,
+  notebook: <NotebookSettings />,
   call: <CallSettings />,
   "reach-outs": <ReachOutsSettings />,
   moments: <MomentsSettings />,

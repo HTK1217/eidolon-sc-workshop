@@ -18,6 +18,7 @@ import {
   DataPackageIcon,
   MemoriesIcon,
   MomentsIcon,
+  NotebookIcon,
   OwnKeysIcon,
   PhoneIcon,
   ProfileIcon,
@@ -31,6 +32,7 @@ const t = copy.settings;
 const ICONS = {
   profile: ProfileIcon,
   memories: MemoriesIcon,
+  notebook: NotebookIcon,
   stats: StatsIcon,
   call: PhoneIcon,
   "reach-outs": ReachOutsIcon,

@@ -39,9 +39,18 @@ describe("一级列表有哪几类", () => {
     ]);
   });
 
+  it("工作笔记本紧跟在记忆后面", () => {
+    expect(settingsGroups({ reachOuts: false, moments: false, cycles: false })[0]).toEqual([
+      "profile",
+      "memories",
+      "notebook",
+      "stats",
+    ]);
+  });
+
   it("账号里没有搭话、朋友圈、周期（部署者没开）时没有这几类，别的照旧", () => {
     expect(settingsGroups({ reachOuts: null, moments: null, cycles: null })).toEqual([
-      ["profile", "memories", "stats"],
+      ["profile", "memories", "notebook", "stats"],
       ["call", "appearance", "own-keys"],
       ["sign-in", "data-package"],
       ["about"],
