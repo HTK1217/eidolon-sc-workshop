@@ -66,3 +66,43 @@ async def test_notebook_api_smoke(make_client: ClientFactory) -> None:
         f"/api/notebook/{note_id}", params={"character": "mano"}
     )
     assert again_deleted.status_code == 404
+
+
+async def test_notebook_holds_at_most_two_hundred_notes(
+    make_client: ClientFactory,
+) -> None:
+    client: httpx.AsyncClient = make_client(FakeLLM(), "producer")
+    for i in range(200):
+        kept = await client.put(
+            "/api/notebook",
+            json={"character_id": "mano", "topic": f"工作{i}", "body": f"第 {i} 条"},
+        )
+        assert kept.status_code == 200, kept.text
+
+    refused = await client.put(
+        "/api/notebook",
+        json={"character_id": "mano", "topic": "工作200", "body": "第 200 条"},
+    )
+    assert refused.status_code == 400, refused.text
+    assert "200" in refused.json()["detail"]
+
+    # 同主题还是覆盖，不算新增；满了也改得了。
+    replaced = await client.put(
+        "/api/notebook",
+        json={"character_id": "mano", "topic": "工作0", "body": "改过的第一条"},
+    )
+    assert replaced.status_code == 200, replaced.text
+    listed = await client.get("/api/notebook", params={"character": "mano"})
+    assert len(listed.json()["notes"]) == 200
+    assert listed.json()["notes"][0]["body"] == "改过的第一条"
+
+    # 删掉一条就又能新建。
+    deleted = await client.delete(
+        f"/api/notebook/{replaced.json()['id']}", params={"character": "mano"}
+    )
+    assert deleted.status_code == 200, deleted.text
+    allowed = await client.put(
+        "/api/notebook",
+        json={"character_id": "mano", "topic": "工作200", "body": "第 200 条"},
+    )
+    assert allowed.status_code == 200, allowed.text

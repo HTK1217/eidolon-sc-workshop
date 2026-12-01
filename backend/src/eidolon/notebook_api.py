@@ -68,7 +68,10 @@ def add_notebook_routes(app: FastAPI, backend: Backend) -> None:
         known(asked.source_character_id)
         for target in asked.to_character_ids:
             known(target)
-        copied = await notebook.copy(
-            user_id, asked.source_character_id, asked.to_character_ids, asked.note_ids
-        )
+        try:
+            copied = await notebook.copy(
+                user_id, asked.source_character_id, asked.to_character_ids, asked.note_ids
+            )
+        except NotebookError as e:
+            raise HTTPException(400, str(e)) from None
         return {"copied": copied}

@@ -23,6 +23,10 @@ MAX_TOPIC = 60
 MAX_BODY = 4000
 """How long one note's body may be, in characters."""
 
+MAX_NOTES = 200
+"""How many notes one character's notebook may hold. Saving under an existing topic
+replaces it and does not count as a new one."""
+
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS job_notes (
     id TEXT PRIMARY KEY,
@@ -95,12 +99,10 @@ class Notebook:
             wanted = set(note_ids)
             notes = [n for n in notes if n.id in wanted]
         now = datetime.now(UTC).isoformat()
-        copied = 0
-        for target in targets:
-            if target == source:
-                continue
-            copied += await self._db.write(_copy, user_id, target, notes, now)
-        return copied
+        targets = [target for target in targets if target != source]
+        if not targets:
+            return 0
+        return await self._db.write(_copy, user_id, targets, notes, now)
 
     async def matching(self, user_id: str, character_id: str, text: str) -> list[Note]:
         """The notes of this character's notebook whose topic the text holds, the longest
@@ -156,6 +158,12 @@ def _save(
             (body, now, note_id),
         )
         return Note(note_id, topic, body)
+    count = db.execute(
+        "SELECT COUNT(*) FROM job_notes WHERE user_id = ? AND character_id = ?",
+        (user_id, character_id),
+    ).fetchone()[0]
+    if count >= MAX_NOTES:
+        raise NotebookError(f"每位角色最多 {MAX_NOTES} 条笔记，删掉一条再写")
     note_id = uuid.uuid4().hex
     db.execute(
         "INSERT INTO job_notes"
@@ -179,17 +187,28 @@ def _delete(
 
 
 def _copy(
-    db: sqlite3.Connection, user_id: str, target: str, notes: list[Note], now: str
+    db: sqlite3.Connection, user_id: str, targets: list[str], notes: list[Note], now: str
 ) -> int:
     copied = 0
-    for note in notes:
-        db.execute(
-            "INSERT INTO job_notes"
-            " (id, user_id, character_id, topic, body, created_at, updated_at)"
-            " VALUES (?, ?, ?, ?, ?, ?, ?)"
-            " ON CONFLICT (user_id, character_id, topic)"
-            " DO UPDATE SET body = excluded.body, updated_at = excluded.updated_at",
-            (uuid.uuid4().hex, user_id, target, note.topic, note.body, now, now),
-        )
-        copied += 1
+    for target in targets:
+        existing = {
+            row[0]
+            for row in db.execute(
+                "SELECT topic FROM job_notes WHERE user_id = ? AND character_id = ?",
+                (user_id, target),
+            ).fetchall()
+        }
+        added = sum(1 for note in notes if note.topic not in existing)
+        if len(existing) + added > MAX_NOTES:
+            raise NotebookError(f"每位角色最多 {MAX_NOTES} 条笔记，删掉一些再复制")
+        for note in notes:
+            db.execute(
+                "INSERT INTO job_notes"
+                " (id, user_id, character_id, topic, body, created_at, updated_at)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?)"
+                " ON CONFLICT (user_id, character_id, topic)"
+                " DO UPDATE SET body = excluded.body, updated_at = excluded.updated_at",
+                (uuid.uuid4().hex, user_id, target, note.topic, note.body, now, now),
+            )
+            copied += 1
     return copied
