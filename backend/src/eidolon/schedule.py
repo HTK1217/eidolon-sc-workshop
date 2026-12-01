@@ -877,8 +877,10 @@ def _templates_ready(
     db: sqlite3.Connection, user_id: str, week: date, idols: set[str]
 ) -> bool:
     """Whether every job of the user's templates that is to join `week` has joined it."""
-    titles = [t for t in templates_of(db, user_id) if any(c in idols for c in t.character_ids)]
-    if not titles:
+    wanted = [
+        t for t in templates_of(db, user_id) if any(c in idols for c in t.character_ids)
+    ]
+    if not wanted:
         return True
     rows = db.execute(
         "SELECT template_id, character_id FROM weekly_jobs"
@@ -888,7 +890,7 @@ def _templates_ready(
     have = {(template, character) for template, character in rows}
     return all(
         (template.id, character) in have
-        for template in titles for character in template.character_ids if character in idols
+        for template in wanted for character in template.character_ids if character in idols
     )
 
 
@@ -897,8 +899,8 @@ def _add_templates(
 ) -> None:
     """Keep the user's work templates in `week`, one job for each character they are for,
     as the templates are now; those already there stay as they were."""
-    titles: list[JobTemplate] = templates_of(db, user_id)
-    if not titles:
+    wanted: list[JobTemplate] = templates_of(db, user_id)
+    if not wanted:
         return
     have = {
         (template, character)
@@ -912,7 +914,7 @@ def _add_templates(
         "SELECT COALESCE(MAX(position), -1) + 1 FROM weekly_jobs WHERE week = ?",
         (week.isoformat(),),
     ).fetchone()[0]
-    for template in titles:
+    for template in wanted:
         for character in template.character_ids:
             if character not in idols or (template.id, character) in have:
                 continue

@@ -64,11 +64,6 @@ class JobTemplate:
             "character_ids": list(self.character_ids),
         }
 
-    def copies(self) -> list[tuple[str, str]]:
-        """The week's jobs it makes, one for each character it is for, in the order given:
-        the template's id and the character's."""
-        return [(self.id, character) for character in self.character_ids]
-
 
 class JobTemplates:
     """Every user's work templates."""
