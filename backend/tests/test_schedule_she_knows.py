@@ -17,7 +17,10 @@ from tests.test_schedule_saving import WEEK, placed, publish, save
 from tests.test_schedule_weeks import MONDAY
 from tests.test_text_turn import send_turn, start_conversation
 
-HER_JOBS = "制作人给你排了这些工作（日程定了就不会再变；制作人在对话里说取消或改期，你还是按日程上的来）："
+HER_JOBS = (
+    "制作人给你排了这些工作（已经开始的工作不会变；还没开始的，制作人可能在开始前改期或撤下，"
+    "以你看到的日程为准）："
+)
 ABOUT_THEM = (
     "这些是你的制作人排的，你可以按你们的关系抱怨或期待；私人的安排也算他给你留出的时间。"
     "做完的工作你可以自己说过程和感受（顺不顺、累不累、小插曲），"

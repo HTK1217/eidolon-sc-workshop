@@ -21,8 +21,9 @@ Beijing, the next is published on their Sunday already; east of it, their Monday
 before their week is published. A job is placed at a day of the week and the slot it starts
 in, taking as many slots in a row as it is long, within the day; kept so, not as a time, so
 that it stays on the same day and slot should the producer move. Each slot holds one job,
-whoever's; a slot begun or past takes none (`why_not`). Placing is saving: what is saved is
-neither moved nor taken back, and there is no way to. The browser keeps the drafts.
+whoever's; a slot begun or past takes none (`why_not`). Placing is saving: a placement may
+be moved or taken back while every slot of it is still to come, and then it is kept; a job
+taken back returns to the pending list. The browser keeps the drafts.
 
 **Weeks gone.** The producer reads back their weeks before this one where they are, as many
 as `PAST_AT_ONCE` at a time (`past`): only to look at, each with what they saved of it and the
@@ -52,6 +53,7 @@ activity record.
 import json
 import random
 import sqlite3
+import uuid
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
@@ -74,6 +76,8 @@ _SCHEMA = """
 -- the week (its Monday's date), the order drawn, whose, which listed job, and its fields.
 -- A producer's own work templates are kept here too, one row for each character a template
 -- is for: `user_id` and `template_id` say whose and from which, neither for the week's own.
+-- `minted` marks one made by using a template again: it is not offered as pending until the
+-- producer places it.
 CREATE TABLE IF NOT EXISTS weekly_jobs (
     id TEXT PRIMARY KEY,
     week TEXT NOT NULL,
@@ -86,7 +90,8 @@ CREATE TABLE IF NOT EXISTS weekly_jobs (
     length INTEGER NOT NULL,
     slots TEXT,
     user_id TEXT,
-    template_id TEXT
+    template_id TEXT,
+    minted INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS weekly_jobs_by_week ON weekly_jobs (week, position);
 -- One row per job each user saved in their schedule: the day of the week (0 for Monday) and
@@ -148,7 +153,10 @@ ALREADY_SAVED = "这项工作已经保存过了"
 _WEEKDAYS = "一二三四五六日"
 _DAYS_FROM_TODAY = {-2: "前天", -1: "昨天", 0: "今天", 1: "明天", 2: "后天"}
 
-_HER_JOBS = "制作人给你排了这些工作（日程定了就不会再变；制作人在对话里说取消或改期，你还是按日程上的来）："
+_HER_JOBS = (
+    "制作人给你排了这些工作（已经开始的工作不会变；还没开始的，制作人可能在开始前改期或撤下，"
+    "以你看到的日程为准）："
+)
 _UNDER_WAY = "说话可以带着这个状态（抽空回、在休息），不用每句都提，说过就不再反复说。"
 _ABOUT_HER_JOBS = (
     "这些是你的制作人排的，你可以按你们的关系抱怨或期待；私人的安排也算他给你留出的时间。"
@@ -169,6 +177,16 @@ class ScheduleClosed(Exception):
         super().__init__("日程暂时没有开放")
 
 
+class PlacementLocked(ValueError):
+    """What cannot be done to a saved placement now: it has begun, or the cell asked for
+    cannot take it."""
+
+
+class TemplateNotUsable(ValueError):
+    """A work template that cannot be used: not the user's, not for that character, or the
+    week not published."""
+
+
 @dataclass(frozen=True)
 class Job:
     """One of a week's jobs: whose, and the listed job's fields as they were drawn."""
@@ -180,12 +198,15 @@ class Job:
     category: Category
     length: int
     slots: tuple[Slot, ...] | None
+    minted: bool = False
+    """Made by using a template again, rather than the week's own copy of it: not shown in
+    the pending list until placed."""
 
     def shown(self) -> dict:
         return {
             "id": self.id, "character_id": self.character_id, "name": self.name,
             "note": self.note, "category": self.category, "length": self.length,
-            "slots": self.slots and list(self.slots),
+            "slots": self.slots and list(self.slots), "minted": self.minted,
         }
 
 
@@ -592,7 +613,7 @@ class Schedules:
         weeks = sorted({monday_of(day + timedelta(days=d)).isoformat() for d in (-2, -1, 0, 1)})
         rows = db.execute(
             "SELECT j.id, j.character_id, j.name, j.note, j.category, j.length, j.slots,"
-            " j.listed_id, p.week, p.day, p.slot FROM schedule_placements p"
+            " j.minted, j.listed_id, p.week, p.day, p.slot FROM schedule_placements p"
             " JOIN weekly_jobs j ON j.id = p.job_id"
             f" WHERE p.user_id = ? AND p.week IN ({', '.join('?' * len(weeks))})",
             (user_id, *weeks),
@@ -643,6 +664,45 @@ class Schedules:
     async def scheduled_this_week(self) -> int:
         """How many users have saved any of the week Beijing is in."""
         return await self._db.read(_count_scheduled, week_of(self._clock()))
+
+    async def mint(
+        self, user_id: str, week: date, template_id: str, character_id: str,
+        device_timezone: str | None,
+    ) -> Job:
+        """Make one more job of the user's `template` for `character_id` in `week`, to place
+        as they like. Raises TemplateNotUsable for a week not published, a template not
+        theirs, or a character it is not for, and ScheduleClosed while schedules are off."""
+        if not self._is_on():
+            raise ScheduleClosed()
+        return await self._db.write(
+            self._mint, user_id, week, template_id, character_id, device_timezone,
+            self._clock(),
+        )
+
+    async def remove(
+        self, user_id: str, week: date, job_id: str, device_timezone: str | None
+    ) -> bool:
+        """Take a placement still to come back out of the user's schedule, so that the job
+        returns to the pending list. False if there is no such placement. Raises
+        PlacementLocked once any of it has begun, and ScheduleClosed while schedules are off."""
+        if not self._is_on():
+            raise ScheduleClosed()
+        return await self._db.write(
+            self._remove, user_id, week, job_id, device_timezone, self._clock()
+        )
+
+    async def move(
+        self, user_id: str, week: date, job_id: str, day: int, slot: int,
+        device_timezone: str | None,
+    ) -> Placement:
+        """Move a placement still to come to the slot of `day`, where it fits and no other
+        job is. Raises PlacementLocked once any of it has begun or the cell cannot take it,
+        and ScheduleClosed while schedules are off."""
+        if not self._is_on():
+            raise ScheduleClosed()
+        return await self._db.write(
+            self._move, user_id, week, job_id, day, slot, device_timezone, self._clock()
+        )
 
     def _read(
         self,
@@ -702,7 +762,7 @@ class Schedules:
             return None
         rows = db.execute(
             "SELECT j.id, j.character_id, j.name, j.note, j.category, j.length, j.slots,"
-            " p.week, p.day, p.slot FROM schedule_placements p"
+            " j.minted, p.week, p.day, p.slot FROM schedule_placements p"
             " JOIN weekly_jobs j ON j.id = p.job_id"
             " WHERE p.user_id = ? AND j.character_id = ? AND p.week IN (?, ?)"
             " ORDER BY p.week, p.day, p.slot",
@@ -823,6 +883,129 @@ class Schedules:
             taken.update(_cells(p, job))
         return Saved(saved, returned)
 
+    def _mint(
+        self,
+        db: sqlite3.Connection,
+        user_id: str,
+        week: date,
+        template_id: str,
+        character_id: str,
+        device_timezone: str | None,
+        now: datetime,
+    ) -> Job:
+        """One more job of the user's template for the character, in `week`, unplaced."""
+        _, local = _local(db, user_id, device_timezone, now)
+        if week < monday_of(local.date()):
+            raise TemplateNotUsable("已经过了")
+        if now < published_at(week):
+            raise TemplateNotUsable(NOT_PUBLISHED)
+        template = next(
+            (t for t in templates_of(db, user_id) if t.id == template_id), None
+        )
+        if template is None:
+            raise TemplateNotUsable("没有这项工作模板")
+        if character_id not in template.character_ids or character_id not in self._idols_set:
+            raise TemplateNotUsable("这项工作不是给她的")
+        position = db.execute(
+            "SELECT COALESCE(MAX(position), -1) + 1 FROM weekly_jobs WHERE week = ?",
+            (week.isoformat(),),
+        ).fetchone()[0]
+        job_id = (
+            f"{week.isoformat()}-t-{template.id}-{character_id}-{uuid.uuid4().hex[:8]}"
+        )
+        db.execute(
+            "INSERT INTO weekly_jobs (id, week, position, character_id, listed_id, name,"
+            " note, category, length, slots, user_id, template_id, minted)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, 1)",
+            (
+                job_id, week.isoformat(), position, character_id, template.id,
+                template.name, template.note, template.category, template.length,
+                user_id, template.id,
+            ),
+        )
+        return Job(
+            job_id, character_id, template.name, template.note, template.category,
+            template.length, None, True,
+        )
+
+    def _editable(
+        self,
+        db: sqlite3.Connection,
+        user_id: str,
+        week: date,
+        job_id: str,
+        device_timezone: str | None,
+        now: datetime,
+    ) -> tuple[Placement, Job, list[Placement], dict[str, Job], datetime, date] | None:
+        """The placement still to come, its job, all the week's placements and jobs, and
+        where and when it is now; None if there is no such placement. Raises
+        PlacementLocked once any of it has begun."""
+        _, local = _local(db, user_id, device_timezone, now)
+        this_week = monday_of(local.date())
+        placements = _placements(db, user_id, week)
+        placement = next((p for p in placements if p.job_id == job_id), None)
+        if placement is None:
+            return None
+        jobs = {j.id: j for j in _jobs(db, week, user_id)}
+        job = jobs.get(job_id)
+        if job is None:
+            return None
+        for day, slot in _cells(placement, job):
+            if time_of(local, this_week, week, day, slot) != "future":
+                raise PlacementLocked("已经开始了，不能改")
+        return placement, job, placements, jobs, local, this_week
+
+    def _remove(
+        self,
+        db: sqlite3.Connection,
+        user_id: str,
+        week: date,
+        job_id: str,
+        device_timezone: str | None,
+        now: datetime,
+    ) -> bool:
+        editable = self._editable(db, user_id, week, job_id, device_timezone, now)
+        if editable is None:
+            return False
+        db.execute(
+            "DELETE FROM schedule_placements WHERE user_id = ? AND week = ? AND job_id = ?",
+            (user_id, week.isoformat(), job_id),
+        )
+        return True
+
+    def _move(
+        self,
+        db: sqlite3.Connection,
+        user_id: str,
+        week: date,
+        job_id: str,
+        day: int,
+        slot: int,
+        device_timezone: str | None,
+        now: datetime,
+    ) -> Placement | None:
+        editable = self._editable(db, user_id, week, job_id, device_timezone, now)
+        if editable is None:
+            return None
+        _, job, placements, jobs, local, this_week = editable
+        taken = {
+            cell for p in placements if p.job_id != job_id
+            for cell in _cells(p, jobs[p.job_id]) if p.job_id in jobs
+        }
+        why = why_not(
+            job, day, slot,
+            lambda d, s: time_of(local, this_week, week, d, s),
+            lambda d, s: (d, s) in taken,
+        )
+        if why is not None:
+            raise PlacementLocked(why)
+        db.execute(
+            "UPDATE schedule_placements SET day = ?, slot = ?, saved_at = ?"
+            " WHERE user_id = ? AND week = ? AND job_id = ?",
+            (day, slot, now.isoformat(), user_id, week.isoformat(), job_id),
+        )
+        return Placement(job_id, day, slot)
+
 
 def _local(
     db: sqlite3.Connection, user_id: str, device_timezone: str | None, now: datetime
@@ -844,6 +1027,8 @@ def _open(db: sqlite3.Connection) -> None:
     for column in ("user_id", "template_id"):
         if column not in columns:
             db.execute(f"ALTER TABLE weekly_jobs ADD COLUMN {column} TEXT")
+    if "minted" not in columns:
+        db.execute("ALTER TABLE weekly_jobs ADD COLUMN minted INTEGER NOT NULL DEFAULT 0")
     db.execute(
         "CREATE INDEX IF NOT EXISTS weekly_jobs_by_user ON weekly_jobs (week, user_id)"
     )
@@ -866,7 +1051,8 @@ def _jobs(db: sqlite3.Connection, week: date, user_id: str | None) -> list[Job]:
         else "week = ? AND (user_id IS NULL OR user_id = ?)"
     )
     rows = db.execute(
-        "SELECT id, character_id, name, note, category, length, slots FROM weekly_jobs"
+        "SELECT id, character_id, name, note, category, length, slots, minted"
+        " FROM weekly_jobs"
         f" WHERE {where} ORDER BY position",
         (week.isoformat(),) if user_id is None else (week.isoformat(), user_id),
     ).fetchall()
@@ -940,10 +1126,11 @@ def _job(
     category: Category,
     length: int,
     slots: str | None,
+    minted: int = 0,
 ) -> Job:
     """A job as `weekly_jobs` keeps it."""
     kept = None if slots is None else tuple(json.loads(slots))
-    return Job(id, character_id, name, note, category, length, kept)
+    return Job(id, character_id, name, note, category, length, kept, bool(minted))
 
 
 def _placements(db: sqlite3.Connection, user_id: str, week: date) -> list[Placement]:

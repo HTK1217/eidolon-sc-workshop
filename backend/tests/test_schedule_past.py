@@ -32,7 +32,7 @@ def job(name: str, length: int = 1) -> dict:
     """A job as `publish` keeps it, shown."""
     return {
         "id": name, "character_id": "mano", "name": name, "note": "说明",
-        "category": "practice", "length": length, "slots": None,
+        "category": "practice", "length": length, "slots": None, "minted": False,
     }
 
 

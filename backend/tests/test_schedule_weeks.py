@@ -82,7 +82,7 @@ async def test_a_week_is_drawn_as_first_read_seven_idols_the_same_for_everyone_a
     assert week["placements"] == []
     job = week["jobs"][0]
     listed = {j.name: j for j in load_job_list(REPO_JOBS)}[job["name"]]
-    assert set(job) == {"id", "character_id", "name", "note", "category", "length", "slots"}
+    assert set(job) == {"id", "character_id", "name", "note", "category", "length", "slots", "minted"}
     assert (job["note"], job["category"], job["length"], job["slots"]) == (
         listed.note, listed.category, listed.length, listed.slots and list(listed.slots)
     )

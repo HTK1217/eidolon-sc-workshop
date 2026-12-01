@@ -147,3 +147,71 @@ async def test_deleting_the_producer_takes_their_templates_and_their_weeks_copie
         ).fetchone()[0]
     assert (kept, weeks) == (0, 0)
     assert shared == 1
+
+
+async def test_a_template_can_be_used_again_and_again_as_new_jobs(
+    make_client: ClientFactory, settings: Settings
+):
+    clock = FakeClock(MONDAY + timedelta(days=2, hours=14))
+    client = make_client(FakeLLM(), clock=clock)
+    drawn(settings, WEEK)
+    kept = (await create(client)).json()
+
+    made = [
+        await client.post(
+            f"/api/schedule/weeks/{WEEK}/templates",
+            json={"template_id": kept["id"], "character_id": "mano"},
+        )
+        for _ in range(2)
+    ]
+
+    assert [res.status_code for res in made] == [200, 200]
+    jobs = [res.json() for res in made]
+    assert len({job["id"] for job in jobs}) == 2
+    assert {(job["name"], job["minted"]) for job in jobs} == {("录音", True)}
+    await save(client, WEEK, placed(jobs[0]["id"], 4, 0), placed(jobs[1]["id"], 4, 1))
+    read = await schedule(client)
+    assert read["this_week"]["placements"] == [
+        placed(jobs[0]["id"], 4, 0), placed(jobs[1]["id"], 4, 1),
+    ]
+    assert {job["id"] for job in read["this_week"]["jobs"]} >= {job["id"] for job in jobs}
+
+
+async def test_only_hers_and_only_a_published_week_can_be_minted_into(
+    make_client: ClientFactory, settings: Settings
+):
+    clock = FakeClock(MONDAY + timedelta(days=2, hours=14))
+    client = make_client(FakeLLM(), clock=clock)
+    friend = make_client(FakeLLM(), "friend", clock=clock)
+    drawn(settings, WEEK)
+    kept = (await create(client)).json()
+
+    def use(other: httpx.AsyncClient, week: str = WEEK, character: str = "mano"):
+        return other.post(
+            f"/api/schedule/weeks/{week}/templates",
+            json={"template_id": kept["id"], "character_id": character},
+        )
+
+    assert (await use(friend)).status_code == 400
+    assert (await use(client, character="kogane")).status_code == 400
+    assert (await use(client, week=NEXT_WEEK)).status_code == 400
+
+
+async def test_deleting_a_template_takes_its_unplaced_minted_jobs_with_it(
+    make_client: ClientFactory, settings: Settings
+):
+    clock = FakeClock(MONDAY + timedelta(days=2, hours=14))
+    client = make_client(FakeLLM(), clock=clock)
+    drawn(settings, WEEK)
+    kept = (await create(client)).json()
+    minted = (
+        await client.post(
+            f"/api/schedule/weeks/{WEEK}/templates",
+            json={"template_id": kept["id"], "character_id": "mano"},
+        )
+    ).json()
+
+    assert (await client.delete(f"/api/job-templates/{kept['id']}")).status_code == 200
+
+    read = await schedule(client)
+    assert all(job["id"] != minted["id"] for job in read["this_week"]["jobs"])

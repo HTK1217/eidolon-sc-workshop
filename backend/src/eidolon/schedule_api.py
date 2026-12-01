@@ -15,7 +15,14 @@ from pydantic import BaseModel, Field
 
 from eidolon.assembly import Backend
 from eidolon.job_list import SLOTS
-from eidolon.schedule import DAYS, Placement, ScheduleClosed, TooManyWeeks
+from eidolon.schedule import (
+    DAYS,
+    Placement,
+    PlacementLocked,
+    ScheduleClosed,
+    TemplateNotUsable,
+    TooManyWeeks,
+)
 from eidolon.sessions import DeviceTimezone, UserId
 
 
@@ -25,6 +32,29 @@ class PlacementInput(BaseModel):
     """0 for Monday."""
     slot: int = Field(ge=0, lt=len(SLOTS))
     """The slot the job starts in, 0 for the morning."""
+
+
+class CellInput(BaseModel):
+    day: int = Field(ge=0, lt=DAYS)
+    """0 for Monday."""
+    slot: int = Field(ge=0, lt=len(SLOTS))
+    """The slot the job starts in, 0 for the morning."""
+
+
+class TemplateJobInput(BaseModel):
+    template_id: str
+    character_id: str
+
+
+def _monday(week: str) -> date:
+    """The Monday `week` names; 404 for anything else."""
+    try:
+        monday = date.fromisoformat(week)
+    except ValueError:
+        raise HTTPException(404, "没有这一周") from None
+    if monday.weekday() != 0 or monday.isoformat() != week:
+        raise HTTPException(404, "没有这一周")
+    return monday
 
 
 class SaveInput(BaseModel):
@@ -69,11 +99,53 @@ def add_schedule_routes(app: FastAPI, backend: Backend) -> None:
     ) -> dict:
         """Save what can be of the placements into the week: those saved, and those handed
         back, each with why."""
-        try:
-            monday = date.fromisoformat(week)
-        except ValueError:
-            raise HTTPException(404, "没有这一周") from None
-        if monday.weekday() != 0 or monday.isoformat() != week:
-            raise HTTPException(404, "没有这一周")
+        monday = _monday(week)
         placements = [Placement(p.job_id, p.day, p.slot) for p in body.placements]
         return (await schedules.save(user_id, monday, placements, device_timezone)).shown()
+
+    @app.post("/api/schedule/weeks/{week}/templates")
+    async def mint(
+        week: str, body: TemplateJobInput, user_id: UserId,
+        device_timezone: DeviceTimezone = None,
+    ) -> dict:
+        """Make one more job of a work template for the character, in the week, to place;
+        400 if the template is not the user's or not for her, or the week not published."""
+        monday = _monday(week)
+        try:
+            job = await schedules.mint(
+                user_id, monday, body.template_id, body.character_id, device_timezone
+            )
+        except TemplateNotUsable as e:
+            raise HTTPException(400, str(e)) from None
+        return job.shown()
+
+    @app.delete("/api/schedule/weeks/{week}/{job_id}")
+    async def remove(
+        week: str, job_id: str, user_id: UserId, device_timezone: DeviceTimezone = None
+    ) -> dict:
+        """Take a placement still to come back out: the job returns to the pending list."""
+        monday = _monday(week)
+        try:
+            removed = await schedules.remove(user_id, monday, job_id, device_timezone)
+        except PlacementLocked as e:
+            raise HTTPException(400, str(e)) from None
+        if not removed:
+            raise HTTPException(404, "没有这项日程")
+        return {"removed": True}
+
+    @app.patch("/api/schedule/weeks/{week}/{job_id}")
+    async def move(
+        week: str, job_id: str, body: CellInput, user_id: UserId,
+        device_timezone: DeviceTimezone = None,
+    ) -> dict:
+        """Move a placement still to come to another slot of the week."""
+        monday = _monday(week)
+        try:
+            moved = await schedules.move(
+                user_id, monday, job_id, body.day, body.slot, device_timezone
+            )
+        except PlacementLocked as e:
+            raise HTTPException(400, str(e)) from None
+        if moved is None:
+            raise HTTPException(404, "没有这项日程")
+        return moved.shown()
