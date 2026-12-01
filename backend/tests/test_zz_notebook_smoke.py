@@ -96,6 +96,14 @@ async def test_notebook_holds_at_most_two_hundred_notes(
     assert len(listed.json()["notes"]) == 200
     assert listed.json()["notes"][0]["body"] == "改过的第一条"
 
+    # 复制也守这个上限：先把 200 条抄到 kogane，再抄一条新的过去就被拒。
+    copied = await client.post(
+        "/api/notebook/copy",
+        json={"source_character_id": "mano", "to_character_ids": ["kogane"]},
+    )
+    assert copied.status_code == 200, copied.text
+    assert copied.json()["copied"] == 200
+
     # 删掉一条就又能新建。
     deleted = await client.delete(
         f"/api/notebook/{replaced.json()['id']}", params={"character": "mano"}
@@ -106,3 +114,14 @@ async def test_notebook_holds_at_most_two_hundred_notes(
         json={"character_id": "mano", "topic": "工作200", "body": "第 200 条"},
     )
     assert allowed.status_code == 200, allowed.text
+
+    too_full = await client.post(
+        "/api/notebook/copy",
+        json={
+            "source_character_id": "mano",
+            "to_character_ids": ["kogane"],
+            "note_ids": [allowed.json()["id"]],
+        },
+    )
+    assert too_full.status_code == 400, too_full.text
+    assert "200" in too_full.json()["detail"]
