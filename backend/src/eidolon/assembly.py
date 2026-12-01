@@ -69,6 +69,7 @@ from eidolon.identity import IdentityProvider, ProviderName, open_identity_provi
 from eidolon.image_generation import GENERATION_TIMEOUT, GPT_GENERATION_TIMEOUT
 from eidolon.live_config import LiveConfig, Reach
 from eidolon.memory import Memories
+from eidolon.notebook import Notebook
 from eidolon.price_catalog import Catalog
 from eidolon.prices import Prices
 from eidolon.own_keys import LLMService, OwnImageService, OwnKeys, ProviderLLMService
@@ -127,6 +128,7 @@ class Backend:
     """The bar, and every user's visit under way (GLOSSARY.md「酒吧」「光顾」)."""
     memories: Memories
     titles: Titles
+    notebook: Notebook
     """Names conversations after their third turn."""
     engine: ConversationEngine
     usage: UsageLimiter
@@ -462,6 +464,7 @@ def build(
     )
     weathers = Weathers(clock, weather_transport)
     closers.append(weathers.aclose)
+    notebook = Notebook(database)
     her_now = HerNow(
         characters, world, schedules, cycles, affinities,
         RecentMoments(database, clock, lambda: config.moments.enabled),
@@ -470,7 +473,7 @@ def build(
     engine = ConversationEngine(
         database, store, characters, gift_catalog, memories, titles, clock, her_now, retrieval,
         lambda: config.history_turns, world, affinities, config.affinity_judge(), photos,
-        happenings,
+        happenings, notebook,
     )
     admissions = Admissions(
         usage, activity, own_keys, cooldown_until=affinities.cooldown_until
@@ -514,6 +517,7 @@ def build(
         bar=bar,
         memories=memories,
         titles=titles,
+        notebook=notebook,
         engine=engine,
         usage=usage,
         clock=clock,
