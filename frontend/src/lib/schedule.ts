@@ -42,6 +42,8 @@ export type Week = { id: string; published: boolean; published_at: string; jobs:
 export type OpenSchedule = {
   enabled: true;
   timezone: string;
+  /** 有日程的角色：自定义工作可以给她们，按偶像顺序。 */
+  idols: string[];
   this_week: Week;
   next_week: Week | null;
   /** 最早保存过日程的那一周；没保存过是 null。 */

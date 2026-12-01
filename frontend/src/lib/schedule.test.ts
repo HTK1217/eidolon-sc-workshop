@@ -55,7 +55,15 @@ function weekOf(id: string, fields: Partial<Week> = {}): Week {
 }
 
 function scheduleOf(fields: Partial<OpenSchedule> = {}): OpenSchedule {
-  return { enabled: true, timezone: "Asia/Shanghai", this_week: weekOf(WEEK), next_week: null, first_week: null, ...fields };
+  return {
+    enabled: true,
+    timezone: "Asia/Shanghai",
+    idols: ["mano", "kogane"],
+    this_week: weekOf(WEEK),
+    next_week: null,
+    first_week: null,
+    ...fields,
+  };
 }
 
 describe("此刻在制作人那边是哪一周、周几、几点", () => {

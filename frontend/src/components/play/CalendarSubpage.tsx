@@ -236,7 +236,9 @@ export function CalendarSubpage({ who }: { who: string | null }) {
           calendar={data}
           who={herId}
           isWide={isWide}
+          idols={(characters ?? []).filter((character) => schedule.idols.includes(character.id))}
           onDrafts={(drafts) => keepDraftsOn(weekId, drafts)}
+          onTemplatesChanged={() => void readSchedule()}
         />
       </PlayShell>
     );

@@ -3,6 +3,7 @@
 import { type CSSProperties, Fragment, type ReactNode, useState } from "react";
 
 import { MarkedAvatar } from "@/components/app/MarkedAvatar";
+import { WorkTemplateDialog } from "@/components/play/WorkTemplateDialog";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -103,7 +104,9 @@ export function ScheduleWeek({
   calendar,
   who,
   isWide,
+  idols,
   onDrafts,
+  onTemplatesChanged,
 }: {
   /** 看的是哪一周（周号）。 */
   week: string;
@@ -117,13 +120,18 @@ export function ScheduleWeek({
   calendar: CalendarData<Character>;
   who: string | null;
   isWide: boolean;
+  /** 有日程的角色，按偶像顺序：自定义工作能给他们。 */
+  idols: readonly Character[];
   onDrafts: (drafts: Placement[]) => void;
+  /** 新建或删掉工作模板以后重读日程。 */
+  onTemplatesChanged: () => void;
 }) {
   // 电脑上选中的待排；手机上打开着的抽屉（收起的动画里内容不消失，所以收起时只改 `open`）。
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [cellSheet, setCellSheet] = useState<Opened<Cell>>(null);
   const [jobSheet, setJobSheet] = useState<Opened<Job>>(null);
   const [blockSheet, setBlockSheet] = useState<Opened<Occupant>>(null);
+  const [templatesOpen, setTemplatesOpen] = useState(false);
 
   const range = t.range(dateText(week), dateText(addDays(week, 6)));
   const heading = <WeekHeading range={range} nav={nav} />;
@@ -179,6 +187,7 @@ export function ScheduleWeek({
       pending={pending}
       characterOf={characterOf}
       selectedId={selected?.id ?? null}
+      onNewJob={() => setTemplatesOpen(true)}
       onJob={(job) =>
         isWide ? setSelectedId(job.id === selectedId ? null : job.id) : setJobSheet({ value: job, open: true })
       }
@@ -231,6 +240,13 @@ export function ScheduleWeek({
           />
         </>
       )}
+      <WorkTemplateDialog
+        open={templatesOpen}
+        onOpenChange={setTemplatesOpen}
+        characters={idols}
+        preselect={who}
+        onChanged={onTemplatesChanged}
+      />
     </div>
   );
 }
@@ -552,24 +568,31 @@ function Pending({
   pending,
   characterOf,
   selectedId,
+  onNewJob,
   onJob,
 }: {
   board: Board;
   pending: Job[];
   characterOf: CharacterOf;
   selectedId: string | null;
+  onNewJob: () => void;
   onJob: (job: Job) => void;
 }) {
   const { text, isTonight } = expiry(board);
   const groups = Map.groupBy(pending, (job) => job.character_id);
   return (
     <section aria-labelledby="schedule-pending" className="flex flex-col gap-3">
-      <h2 id="schedule-pending" className="flex flex-wrap items-baseline gap-x-2 text-header">
-        {t.pending.title(pending.length)}
-        <span className="text-subtitle font-normal text-muted-foreground">
-          {t.pending.left(freeSlots(board))} · <span className={cn(isTonight && "font-medium text-foreground")}>{text}</span>
-        </span>
-      </h2>
+      <div className="flex flex-wrap items-center gap-2">
+        <h2 id="schedule-pending" className="flex flex-wrap items-baseline gap-x-2 text-header">
+          {t.pending.title(pending.length)}
+          <span className="text-subtitle font-normal text-muted-foreground">
+            {t.pending.left(freeSlots(board))} · <span className={cn(isTonight && "font-medium text-foreground")}>{text}</span>
+          </span>
+        </h2>
+        <Button variant="outline" size="sm" className="ml-auto" onClick={onNewJob}>
+          {t.templates.open}
+        </Button>
+      </div>
       {pending.length === 0 ? (
         <p className="text-body text-muted-foreground">{t.pending.allPlaced}</p>
       ) : (

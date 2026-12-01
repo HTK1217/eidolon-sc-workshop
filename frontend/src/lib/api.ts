@@ -1043,6 +1043,47 @@ export async function copyNotebook(
   return body.copied;
 }
 
+/** 工作模板的类别，同 `lib/schedule` 的 `JobCategory`：练习、出镜、事务、私人。 */
+export type WorkTemplateCategory = "practice" | "appearance" | "business" | "private";
+
+/** 制作人自己写的一项工作：名字、一句说明、类别、占几段，和给哪些角色。 */
+export type WorkTemplate = {
+  id: string;
+  name: string;
+  note: string;
+  category: WorkTemplateCategory;
+  length: number;
+  character_ids: string[];
+};
+
+/** The producer's work templates, oldest first. */
+export async function getWorkTemplates(): Promise<WorkTemplate[]> {
+  const body = await json<{ templates: WorkTemplate[] }>(await api("/api/job-templates"));
+  return body.templates;
+}
+
+/** Keep a new work template; it joins the producer's weeks as they are read from then on. */
+export async function saveWorkTemplate(template: {
+  name: string;
+  note: string;
+  category: WorkTemplateCategory;
+  length: number;
+  character_ids: string[];
+}): Promise<WorkTemplate> {
+  return json(
+    await api("/api/job-templates", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(template),
+    }),
+  );
+}
+
+/** Throw a work template away: what is already scheduled stays, later weeks get no more. */
+export async function deleteWorkTemplate(templateId: string): Promise<void> {
+  await expectNoContent(await api(`/api/job-templates/${encodeURIComponent(templateId)}`, { method: "DELETE" }));
+}
+
 export async function listCharacters(): Promise<Character[]> {
   return json(await api("/api/characters"));
 }
