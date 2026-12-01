@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useId, useMemo, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 
 import { FailureNotice } from "@/components/app/FailureNotice";
 import { PROSE_WIDTH } from "@/components/app/SettingsSection";
@@ -56,6 +56,7 @@ export function NotebookSettings() {
   const [pendingDelete, setPendingDelete] = useState<NotebookNote | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [copyOpen, setCopyOpen] = useState(false);
+  const editorRef = useRef<HTMLDivElement>(null);
   const id = useId();
 
   const activeId = useMemo(() => {
@@ -87,6 +88,10 @@ export function NotebookSettings() {
       current = false;
     };
   }, [activeId]);
+
+  useEffect(() => {
+    if (editing) editorRef.current?.scrollIntoView({ block: "nearest" });
+  }, [editing]);
 
   function startNew() {
     if (!notes || notebookFull(notes.length)) return;
@@ -227,18 +232,20 @@ export function NotebookSettings() {
             </p>
 
             {editing && (
-              <NotebookEditor
-                key={editing.id ?? "new"}
-                draft={editing}
-                noteCount={notes.length}
-                saving={saving}
-                error={formError}
-                onSave={save}
-                onCancel={() => {
-                  setEditing(null);
-                  setFormError(null);
-                }}
-              />
+              <div ref={editorRef}>
+                <NotebookEditor
+                  key={editing.id ?? "new"}
+                  draft={editing}
+                  noteCount={notes.length}
+                  saving={saving}
+                  error={formError}
+                  onSave={save}
+                  onCancel={() => {
+                    setEditing(null);
+                    setFormError(null);
+                  }}
+                />
+              </div>
             )}
 
             {notes.length === 0 && !editing ? (
