@@ -42,8 +42,10 @@ runs to count them, and those done while either is off are counted once both are
 read gets it too, one job for each character the template is for, kept as the template was
 then and joined to the week's drawn jobs. It joins the week already published at once, so
 they may schedule it this week; a week not published yet gets it once published, as the
-templates are then. Throwing a template away leaves every job already saved, and takes the
-ones not saved out of the weeks, so the weeks after get no more of it.
+templates are then. They may use a template again in a week (`mint`), making a fresh job for
+one character that is kept out of the pending list until placed. Throwing a template away
+leaves every job already saved, and takes the ones not saved out of the weeks, so the weeks
+after get no more of it.
 
 The weeks' jobs are no one's; each producer's schedule is theirs, deleted with them
 (`database.USER_DATA`), not in their data package. Nothing here calls a model or leaves an
@@ -970,6 +972,12 @@ class Schedules:
         db.execute(
             "DELETE FROM schedule_placements WHERE user_id = ? AND week = ? AND job_id = ?",
             (user_id, week.isoformat(), job_id),
+        )
+        # It goes back to the pending list, whether it was the week's own copy or one made
+        # from a template: either way the producer meant to take it back, not lose it.
+        db.execute(
+            "UPDATE weekly_jobs SET minted = 0 WHERE id = ? AND user_id = ?",
+            (job_id, user_id),
         )
         return True
 

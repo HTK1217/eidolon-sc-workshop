@@ -215,3 +215,25 @@ async def test_deleting_a_template_takes_its_unplaced_minted_jobs_with_it(
 
     read = await schedule(client)
     assert all(job["id"] != minted["id"] for job in read["this_week"]["jobs"])
+
+
+async def test_taking_back_a_minted_job_puts_it_back_in_pending(
+    make_client: ClientFactory, settings: Settings
+):
+    clock = FakeClock(MONDAY + timedelta(days=2, hours=14))
+    client = make_client(FakeLLM(), clock=clock)
+    drawn(settings, WEEK)
+    kept = (await create(client)).json()
+    minted = (
+        await client.post(
+            f"/api/schedule/weeks/{WEEK}/templates",
+            json={"template_id": kept["id"], "character_id": "mano"},
+        )
+    ).json()
+    assert (await save(client, WEEK, placed(minted["id"], 4, 0))).status_code == 200
+
+    removed = await client.delete(f"/api/schedule/weeks/{WEEK}/{minted['id']}")
+
+    assert removed.status_code == 200, removed.text
+    [job] = [job for job in (await schedule(client))["this_week"]["jobs"] if job["id"] == minted["id"]]
+    assert job["minted"] is False
