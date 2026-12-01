@@ -231,11 +231,14 @@ class ScheduleView:
     this_week: Week
     next_week: Week | None
     first_week: date | None
+    idols: list[str]
+    """Who has schedules: the characters a work template may be for, in idol order."""
 
     def shown(self) -> dict:
         return {
             "enabled": True,
             "timezone": self.timezone,
+            "idols": self.idols,
             "this_week": self.this_week.shown(),
             "next_week": self.next_week and self.next_week.shown(),
             "first_week": self.first_week and self.first_week.isoformat(),
@@ -678,7 +681,7 @@ class Schedules:
         this, following = weeks
         return ScheduleView(
             timezone, this, following if following.published else None,
-            _first_week(db, user_id),
+            _first_week(db, user_id), self._idols,
         )
 
     def _hers(

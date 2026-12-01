@@ -76,6 +76,7 @@ async def test_a_week_is_drawn_as_first_read_seven_idols_the_same_for_everyone_a
 
     week = first["this_week"]
     assert first["enabled"] is True
+    assert set(first["idols"]) == set(IDOLS)
     assert (week["id"], week["published"], first["next_week"]) == ("2026-09-21", True, None)
     assert len(whose(week)) == 7 and "hazuki" not in whose(week)
     assert week["placements"] == []
