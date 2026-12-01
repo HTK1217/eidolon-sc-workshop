@@ -582,16 +582,19 @@ function Pending({
   const groups = Map.groupBy(pending, (job) => job.character_id);
   return (
     <section aria-labelledby="schedule-pending" className="flex flex-col gap-3">
-      <div className="flex flex-wrap items-center gap-2">
-        <h2 id="schedule-pending" className="flex flex-wrap items-baseline gap-x-2 text-header">
-          {t.pending.title(pending.length)}
-          <span className="text-subtitle font-normal text-muted-foreground">
-            {t.pending.left(freeSlots(board))} · <span className={cn(isTonight && "font-medium text-foreground")}>{text}</span>
-          </span>
-        </h2>
-        <Button variant="outline" size="sm" className="ml-auto" onClick={onNewJob}>
-          {t.templates.open}
-        </Button>
+      <div className="flex flex-col gap-1">
+        <div className="flex items-center gap-2">
+          <h2 id="schedule-pending" className="min-w-0 text-header">
+            {t.pending.title(pending.length)}
+          </h2>
+          <Button variant="outline" size="sm" className="ml-auto shrink-0" onClick={onNewJob}>
+            {t.templates.open}
+          </Button>
+        </div>
+        <p className="text-subtitle text-muted-foreground">
+          {t.pending.left(freeSlots(board))} ·{" "}
+          <span className={cn(isTonight && "font-medium text-foreground")}>{text}</span>
+        </p>
       </div>
       {pending.length === 0 ? (
         <p className="text-body text-muted-foreground">{t.pending.allPlaced}</p>
