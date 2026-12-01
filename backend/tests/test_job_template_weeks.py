@@ -7,6 +7,9 @@ Driven through the backend's external API; the templates themselves through
 `test_job_templates`' helpers, and what she is told through `test_her_now`'s."""
 from datetime import timedelta
 
+import sqlite3
+from datetime import timedelta
+
 import httpx
 
 from eidolon.config import Settings
@@ -121,3 +124,26 @@ async def test_deleting_a_template_leaves_what_is_scheduled_and_the_weeks_after_
     assert [job["name"] for job in weeks[WEEK]["jobs"]] == ["录音"]
     assert weeks[NEXT_WEEK]["placements"] == [placed(second["id"], 4, 0)]
     assert [job["name"] for job in weeks[NEXT_WEEK]["jobs"]] == ["录音"]
+
+
+async def test_deleting_the_producer_takes_their_templates_and_their_weeks_copies(
+    make_client: ClientFactory, settings: Settings
+):
+    clock = FakeClock(MONDAY)
+    client = make_client(FakeLLM(), clock=clock)
+    drawn(settings, WEEK)
+    await create(client)
+    await jobs_named(client, WEEK, "录音")
+
+    assert (await client.post("/api/account/delete", json={"confirm": True})).status_code == 204
+
+    with sqlite3.connect(settings.database_path) as db:
+        kept = db.execute("SELECT COUNT(*) FROM job_templates").fetchone()[0]
+        weeks = db.execute(
+            "SELECT COUNT(*) FROM weekly_jobs WHERE user_id IS NOT NULL"
+        ).fetchone()[0]
+        shared = db.execute(
+            "SELECT COUNT(*) FROM weekly_jobs WHERE user_id IS NULL"
+        ).fetchone()[0]
+    assert (kept, weeks) == (0, 0)
+    assert shared == 1
