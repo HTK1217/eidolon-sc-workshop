@@ -19,10 +19,9 @@ import { SignOutSettings } from "@/components/SignOutSettings";
 import { StatsSettings } from "@/components/StatsSettings";
 import type { SettingsCategory } from "@/lib/settingsCategory";
 
-/** 各类二级页面的内容，按 spec「设置：二级」。记忆和统计自己带页首末端的「清空」「分享」，整页由它们画。 */
-const PANELS: Record<Exclude<SettingsCategory, "memories" | "stats">, ReactNode> = {
+/** 各类二级页面的内容，按 spec「设置：二级」。记忆、工作笔记本和统计自己带页首末端的操作，整页由它们画。 */
+const PANELS: Record<Exclude<SettingsCategory, "memories" | "notebook" | "stats">, ReactNode> = {
   profile: <ProducerProfileSettings />,
-  notebook: <NotebookSettings />,
   call: <CallSettings />,
   "reach-outs": <ReachOutsSettings />,
   moments: <MomentsSettings />,
@@ -44,6 +43,7 @@ const PANELS: Record<Exclude<SettingsCategory, "memories" | "stats">, ReactNode>
 /** 设置一类的二级页面。 */
 export function SettingsCategoryPage({ category }: { category: SettingsCategory }) {
   if (category === "memories") return <MemoriesSettings />;
+  if (category === "notebook") return <NotebookSettings />;
   if (category === "stats") return <StatsSettings />;
   return <SettingsPane category={category}>{PANELS[category]}</SettingsPane>;
 }
