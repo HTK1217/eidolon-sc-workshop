@@ -69,6 +69,7 @@ from eidolon.identity import IdentityProvider, ProviderName, open_identity_provi
 from eidolon.image_generation import GENERATION_TIMEOUT, GPT_GENERATION_TIMEOUT
 from eidolon.live_config import LiveConfig, Reach
 from eidolon.memory import Memories
+from eidolon.job_templates import JobTemplates
 from eidolon.notebook import Notebook
 from eidolon.price_catalog import Catalog
 from eidolon.prices import Prices
@@ -130,6 +131,8 @@ class Backend:
     titles: Titles
     notebook: Notebook
     """Names conversations after their third turn."""
+    job_templates: JobTemplates
+    """The work templates each producer writes for themselves."""
     engine: ConversationEngine
     usage: UsageLimiter
     clock: Clock
@@ -458,6 +461,7 @@ def build(
     happenings = Happenings(
         database, lambda: config.affinity_on, gifts, activity, letters
     )
+    job_templates = JobTemplates(database, idols_of(characters, world))
     schedules = Schedules(
         database, clock, lambda: config.schedule_on, idols_of(characters, world), job_list,
         affinities,
@@ -518,6 +522,7 @@ def build(
         memories=memories,
         titles=titles,
         notebook=notebook,
+        job_templates=job_templates,
         engine=engine,
         usage=usage,
         clock=clock,

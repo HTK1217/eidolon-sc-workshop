@@ -36,6 +36,8 @@ USER_DATA = [
     ("producer_profiles", "user_id = ?"),
     ("affinities", "user_id = ?"),
     ("schedule_placements", "user_id = ?"),
+    ("weekly_jobs", "user_id = ?"),
+    ("job_templates", "user_id = ?"),
     ("visit_records", "user_id = ?"),
     ("gift_balances", "user_id = ?"),
     ("gift_backpacks", "user_id = ?"),
@@ -106,7 +108,7 @@ NOT_USER_DATA = frozenset(
         "price_catalog_offers", "price_catalog_state", "banned_identities", "announcements",
         "sponsor", "gifts_opened", "reset_card_grants", "backup_runs", "record_rollups",
         "taken_rollups", "call_rollups", "spread_rollups", "achievements_launched",
-        "weekly_jobs", "invites",
+        "invites",
     }
 )
 """Every other table: the story corpus, the embedded text set, the calls to outside
@@ -117,9 +119,8 @@ with, which say whose they were to no one, the announcements admins write, which
 nothing of who wrote them, the sponsor code admins upload, when gifts last opened, which
 is no one's, and the reset cards admins have given every user, which say nothing of who
 gave them or to whom, the record of each backup run, which says nothing of anyone's, and
-when the achievements launched, which is no one's, each week's jobs, the same for
-everyone, and the invite links admins make, which say nothing of who made them, those who
-signed up through each being the users' own."""
+when the achievements launched, which is no one's, and the invite links admins make, which
+say nothing of who made them, those who signed up through each being the users' own."""
 
 
 HEALTH_READ_TIMEOUT = 2.0

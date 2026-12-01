@@ -37,6 +37,13 @@ is then; each done raises her affinity once (`Affinities.job_done`), as their sc
 next read, for a turn's prompt or by them, while both affinity and schedules are on: nothing
 runs to count them, and those done while either is off are counted once both are on again.
 
+**Their own work.** A producer may write work of their own (`job_templates`): each week they
+read gets it too, one job for each character the template is for, kept as the template was
+then and joined to the week's drawn jobs. It joins the week already published at once, so
+they may schedule it this week; a week not published yet gets it once published, as the
+templates are then. Throwing a template away leaves every job already saved, and takes the
+ones not saved out of the weeks, so the weeks after get no more of it.
+
 The weeks' jobs are no one's; each producer's schedule is theirs, deleted with them
 (`database.USER_DATA`), not in their data package. Nothing here calls a model or leaves an
 activity record.
@@ -56,6 +63,7 @@ from eidolon.characters import Character, in_idol_order
 from eidolon.clock import Clock
 from eidolon.data_access import Database
 from eidolon.job_list import SLOTS, WORK, Category, ListedJob, Slot
+from eidolon.job_templates import JobTemplate, templates_of
 from eidolon.producer import effective_timezone
 from eidolon.store import read_profile
 from eidolon.today import tokyo_date
@@ -64,6 +72,8 @@ from eidolon.world import World
 _SCHEMA = """
 -- Each week's jobs, drawn as the week was first read and kept as the job list had them then:
 -- the week (its Monday's date), the order drawn, whose, which listed job, and its fields.
+-- A producer's own work templates are kept here too, one row for each character a template
+-- is for: `user_id` and `template_id` say whose and from which, neither for the week's own.
 CREATE TABLE IF NOT EXISTS weekly_jobs (
     id TEXT PRIMARY KEY,
     week TEXT NOT NULL,
@@ -74,7 +84,9 @@ CREATE TABLE IF NOT EXISTS weekly_jobs (
     note TEXT NOT NULL,
     category TEXT NOT NULL,
     length INTEGER NOT NULL,
-    slots TEXT
+    slots TEXT,
+    user_id TEXT,
+    template_id TEXT
 );
 CREATE INDEX IF NOT EXISTS weekly_jobs_by_week ON weekly_jobs (week, position);
 -- One row per job each user saved in their schedule: the day of the week (0 for Monday) and
@@ -497,6 +509,7 @@ class Schedules:
         self._clock = clock
         self._is_on = is_on
         self._idols = list(idols)
+        self._idols_set = set(idols)
         self._job_list = list(job_list)
         self._places = {j.id: j.places for j in job_list}
         self._affinities = affinities
@@ -544,7 +557,7 @@ class Schedules:
         while week <= end and week < this_week:
             placements = _placements(db, user_id, week)
             placed = {p.job_id for p in placements}
-            jobs = [j for j in _jobs(db, week) if j.id in placed]
+            jobs = [j for j in _jobs(db, week, user_id) if j.id in placed]
             weeks.append(Week(week, published_at(week), jobs, placements, True))
             week += timedelta(days=DAYS)
         return weeks
@@ -647,11 +660,17 @@ class Schedules:
         weeks = []
         for week in (this_week, this_week + timedelta(days=DAYS)):
             published = now >= published_at(week)
-            jobs = _jobs(db, week) if published else []
-            if published and not jobs:
-                if not writing:
+            jobs: list[Job] = []
+            if published:
+                if not _drawn(db, week):
+                    if not writing:
+                        return None
+                    self._draw(db, week)
+                if not writing and not _templates_ready(db, user_id, week, self._idols_set):
                     return None
-                jobs = self._draw(db, week)
+                if writing:
+                    _add_templates(db, user_id, week, self._idols_set)
+                jobs = _jobs(db, week, user_id)
             weeks.append(Week(
                 week, published_at(week), jobs,
                 _placements(db, user_id, week) if published else [], published,
@@ -746,7 +765,7 @@ class Schedules:
                 for n, (idol, j) in enumerate(drawn)
             ],
         )
-        return _jobs(db, week)
+        return _jobs(db, week, None)
 
     def _save(
         self,
@@ -760,8 +779,14 @@ class Schedules:
         _, local = _local(db, user_id, device_timezone, now)
         this_week = monday_of(local.date())
         published = now >= published_at(week)
-        # Saved into before anyone read it, the week is drawn here.
-        jobs = {j.id: j for j in (_jobs(db, week) or self._draw(db, week))} if published else {}
+        # Saved into before anyone read it, the week is drawn here; the producer's own work
+        # joins it as their templates are then.
+        jobs: dict[str, Job] = {}
+        if published:
+            if not _drawn(db, week):
+                self._draw(db, week)
+            _add_templates(db, user_id, week, self._idols_set)
+            jobs = {j.id: j for j in _jobs(db, week, user_id)}
         placed = _placements(db, user_id, week)
         saved_ids = {p.job_id for p in placed}
         taken = {cell for p in placed for cell in _cells(p, jobs[p.job_id])}
@@ -811,16 +836,95 @@ def _cells(placement: Placement, job: Job) -> list[tuple[int, int]]:
 
 def _open(db: sqlite3.Connection) -> None:
     db.executescript(_SCHEMA)
+    # Weeks published before producers had work of their own keep their rows as they are.
+    columns = {row[1] for row in db.execute("PRAGMA table_info(weekly_jobs)")}
+    for column in ("user_id", "template_id"):
+        if column not in columns:
+            db.execute(f"ALTER TABLE weekly_jobs ADD COLUMN {column} TEXT")
+    db.execute(
+        "CREATE INDEX IF NOT EXISTS weekly_jobs_by_user ON weekly_jobs (week, user_id)"
+    )
 
 
-def _jobs(db: sqlite3.Connection, week: date) -> list[Job]:
-    """`week`'s jobs as drawn, in order; none if not drawn yet."""
+def _drawn(db: sqlite3.Connection, week: date) -> bool:
+    """Whether `week`'s own jobs have been drawn yet (a producer's own do not count)."""
+    found = db.execute(
+        "SELECT 1 FROM weekly_jobs WHERE week = ? AND user_id IS NULL LIMIT 1",
+        (week.isoformat(),),
+    ).fetchone()
+    return found is not None
+
+
+def _jobs(db: sqlite3.Connection, week: date, user_id: str | None) -> list[Job]:
+    """`week`'s jobs as drawn, in order, and the user's own if `user_id` is given; none if
+    not drawn yet."""
+    where = (
+        "week = ? AND user_id IS NULL" if user_id is None
+        else "week = ? AND (user_id IS NULL OR user_id = ?)"
+    )
     rows = db.execute(
         "SELECT id, character_id, name, note, category, length, slots FROM weekly_jobs"
-        " WHERE week = ? ORDER BY position",
-        (week.isoformat(),),
+        f" WHERE {where} ORDER BY position",
+        (week.isoformat(),) if user_id is None else (week.isoformat(), user_id),
     ).fetchall()
     return [_job(*row) for row in rows]
+
+
+def _templates_ready(
+    db: sqlite3.Connection, user_id: str, week: date, idols: set[str]
+) -> bool:
+    """Whether every job of the user's templates that is to join `week` has joined it."""
+    titles = [t for t in templates_of(db, user_id) if any(c in idols for c in t.character_ids)]
+    if not titles:
+        return True
+    rows = db.execute(
+        "SELECT template_id, character_id FROM weekly_jobs"
+        " WHERE user_id = ? AND week = ? AND template_id IS NOT NULL",
+        (user_id, week.isoformat()),
+    ).fetchall()
+    have = {(template, character) for template, character in rows}
+    return all(
+        (template.id, character) in have
+        for template in titles for character in template.character_ids if character in idols
+    )
+
+
+def _add_templates(
+    db: sqlite3.Connection, user_id: str, week: date, idols: set[str]
+) -> None:
+    """Keep the user's work templates in `week`, one job for each character they are for,
+    as the templates are now; those already there stay as they were."""
+    titles: list[JobTemplate] = templates_of(db, user_id)
+    if not titles:
+        return
+    have = {
+        (template, character)
+        for template, character in db.execute(
+            "SELECT template_id, character_id FROM weekly_jobs"
+            " WHERE user_id = ? AND week = ? AND template_id IS NOT NULL",
+            (user_id, week.isoformat()),
+        ).fetchall()
+    }
+    position = db.execute(
+        "SELECT COALESCE(MAX(position), -1) + 1 FROM weekly_jobs WHERE week = ?",
+        (week.isoformat(),),
+    ).fetchone()[0]
+    for template in titles:
+        for character in template.character_ids:
+            if character not in idols or (template.id, character) in have:
+                continue
+            db.execute(
+                "INSERT INTO weekly_jobs (id, week, position, character_id, listed_id, name,"
+                " note, category, length, slots, user_id, template_id)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?)",
+                (
+                    f"{week.isoformat()}-t-{template.id}-{character}", week.isoformat(), position,
+                    character, template.id, template.name, template.note, template.category,
+                    template.length, user_id, template.id,
+                ),
+            )
+            have.add((template.id, character))
+            position += 1
 
 
 def _job(
