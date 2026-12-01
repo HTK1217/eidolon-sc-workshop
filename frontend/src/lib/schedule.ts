@@ -21,7 +21,8 @@ export const SLOTS = ["morning", "afternoon", "evening"] as const;
 
 export type SlotName = (typeof SLOTS)[number];
 
-/** 一周的一项工作（实例 id 是「周号-清单 id」）：谁的、名字、一句说明、类别、占几段（1–3）、只能排在哪几段（null 是哪段都行）。 */
+/** 一周的一项工作（实例 id 是「周号-清单 id」）：谁的、名字、一句说明、类别、占几段（1–3）、只能排在哪几段（null 是哪段都行）。
+ * `minted` 是用模板又生成的一份：放下之前不进待排。 */
 export type Job = {
   id: string;
   character_id: string;
@@ -30,6 +31,7 @@ export type Job = {
   category: JobCategory;
   length: number;
   slots: SlotName[] | null;
+  minted: boolean;
 };
 
 /** 排进日程的一项：周几（0 是周一）、从哪一段开始（0 是上午）。 */
@@ -78,6 +80,46 @@ export async function saveSchedule(week: string, placements: readonly Placement[
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ placements }),
+    }),
+  );
+}
+
+/** 用工作模板在本周再生成一份该角色的工作（不放进待排，放下之前只在这台设备上）；日程关着时同样抛错。 */
+export async function useWorkTemplate(
+  week: string,
+  templateId: string,
+  characterId: string,
+): Promise<Job> {
+  return json(
+    await api(`/api/schedule/weeks/${encodeURIComponent(week)}/templates`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ template_id: templateId, character_id: characterId }),
+    }),
+  );
+}
+
+/** 把还没开始的一项挪到另一格；已经开始时抛 400 的 ApiError。 */
+export async function moveSchedulePlacement(
+  week: string,
+  jobId: string,
+  day: number,
+  slot: number,
+): Promise<Placement> {
+  return json(
+    await api(`/api/schedule/weeks/${encodeURIComponent(week)}/${encodeURIComponent(jobId)}`, {
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ day, slot }),
+    }),
+  );
+}
+
+/** 撤下还没开始的一项，它会回到待排；已经开始时抛 400 的 ApiError。 */
+export async function removeSchedulePlacement(week: string, jobId: string): Promise<void> {
+  await json(
+    await api(`/api/schedule/weeks/${encodeURIComponent(week)}/${encodeURIComponent(jobId)}`, {
+      method: "DELETE",
     }),
   );
 }
@@ -186,15 +228,25 @@ export function freeSlots(board: Board): number {
   ).length;
 }
 
-/** 待排：`board` 这一周的工作去掉草稿和保存过的，按接口给的顺序（同一位的挨在一起）。 */
+/** 待排：`board` 这一周的工作去掉草稿和保存过的，按接口给的顺序（同一位的挨在一起）；模板又生成的那几份
+ * 放下之前不进待排（`minted`），由「我的工作」栏取用。 */
 export function pendingJobs(board: Board): Job[] {
   const placed = new Set([...board.week.placements, ...board.drafts].map((p) => p.job_id));
-  return board.week.jobs.filter((job) => !placed.has(job.id));
+  return board.week.jobs.filter((job) => !job.minted && !placed.has(job.id));
 }
 
 /** 放在 `placement` 的 `job` 占的每一格。 */
 function cellsOf(placement: Placement, job: Job): Cell[] {
   return Array.from({ length: job.length }, (_, k) => ({ day: placement.day, slot: placement.slot + k }));
+}
+
+/** 从 `day` 的第 `slot` 段开始放 `job`，会不会和 `placement` 那一块重叠（改期时排掉自己原来的格子）。 */
+export function overlapsPlacement(placement: Placement, job: Job, day: number, slot: number): boolean {
+  return (
+    day === placement.day &&
+    placement.slot < slot + job.length &&
+    slot < placement.slot + job.length
+  );
 }
 
 /** 保存时：草稿里任一格已经不是还没到的（`started`）不存，退回待排；其余（`saving`）照草稿的顺序存。 */

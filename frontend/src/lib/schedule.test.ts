@@ -20,6 +20,7 @@ import {
   occupantOf,
   localNow,
   mondayOf,
+  overlapsPlacement,
   pastWeeksIn,
   pendingJobs,
   publishedAt,
@@ -46,7 +47,7 @@ const NEXT = "2026-10-26";
 
 /** 一项工作：默认一段、哪段都行。 */
 function job(id: string, fields: Partial<Job> = {}): Job {
-  return { id, character_id: "mano", name: id, note: "", category: "practice", length: 1, slots: null, ...fields };
+  return { id, character_id: "mano", name: id, note: "", category: "practice", length: 1, slots: null, minted: false, ...fields };
 }
 
 /** 一周：已发布，默认没有工作和放置。 */
@@ -235,8 +236,12 @@ describe("能从哪些格子开始、还能排几格、还有哪些待排", () =
   const whole = job("whole", { length: 3 });
   const evening = job("evening", { slots: ["evening"] });
   const saved = job("saved");
+  const minted = job("minted", { minted: true });
   const board = {
-    week: weekOf(WEEK, { jobs: [one, two, whole, evening, saved], placements: [{ job_id: "saved", day: 6, slot: 0 }] }),
+    week: weekOf(WEEK, {
+      jobs: [one, two, whole, evening, saved, minted],
+      placements: [{ job_id: "saved", day: 6, slot: 0 }],
+    }),
     drafts: [{ job_id: "evening", day: 6, slot: 2 }],
     now,
   };
@@ -256,9 +261,19 @@ describe("能从哪些格子开始、还能排几格、还有哪些待排", () =
     expect(freeSlots({ ...board, week: { ...board.week, id: NEXT, placements: [] }, drafts: [] })).toBe(21);
   });
 
-  it("待排是这周的工作去掉草稿和保存过的，按接口的顺序", () => {
+  it("待排是这周的工作去掉草稿和保存过的，按接口的顺序；模板又生成的那几份不进待排", () => {
     expect(pendingJobs(board)).toEqual([one, two, whole]);
     expect(pendingJobs({ ...board, drafts: [] })).toEqual([one, two, whole, evening]);
+  });
+
+  it("改期时排掉自己原来的格子：同一块的范围算重叠", () => {
+    const block = job("block", { length: 2 });
+    const placement = { job_id: "block", day: 4, slot: 1 };
+    expect(overlapsPlacement(placement, block, 4, 0)).toBe(true);
+    expect(overlapsPlacement(placement, block, 4, 1)).toBe(true);
+    expect(overlapsPlacement(placement, block, 4, 2)).toBe(true);
+    expect(overlapsPlacement(placement, block, 4, 3)).toBe(false);
+    expect(overlapsPlacement(placement, block, 5, 0)).toBe(false);
   });
 });
 

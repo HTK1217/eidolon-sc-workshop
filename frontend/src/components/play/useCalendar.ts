@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { useDirectory } from "@/components/conversations/ConversationDirectory";
-import { ApiError, type Character, getProfile, type ProducerProfile } from "@/lib/api";
+import { ApiError, type Character, getProfile, getWorkTemplates, type ProducerProfile, type WorkTemplate } from "@/lib/api";
 import { type CalendarKind, type CalendarView, type Holiday, todayIn } from "@/lib/calendar";
 import { keepShownKinds, shownKinds } from "@/lib/calendarFilter";
 import { type Failure, toFailure } from "@/lib/failure";
@@ -123,6 +123,20 @@ export function useCalendar({
   );
   const closeSchedule = useCallback(() => setSchedule({ enabled: false }), []);
 
+  // 工作模板：日历子页的「我的工作」栏用；新建或删掉模板后重读。
+  const [templates, setTemplates] = useState<WorkTemplate[] | null>(null);
+  const readTemplates = useCallback(
+    (): Promise<void> =>
+      getWorkTemplates().then(
+        (read) => setTemplates(read),
+        () => setTemplates([]),
+      ),
+    [],
+  );
+  useEffect(() => {
+    if (schedule?.enabled) readTemplates();
+  }, [schedule?.enabled, readTemplates]);
+
   useEffect(() => {
     readSchedule();
     const timer = setInterval(() => setClock(new Date()), TICK_MS);
@@ -202,6 +216,8 @@ export function useCalendar({
     schedule,
     scheduleFailure,
     scheduleNow,
+    templates,
+    readTemplates,
     draftsOn,
     keepDraftsOn,
     readSchedule,

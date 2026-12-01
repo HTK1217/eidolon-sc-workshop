@@ -3,6 +3,7 @@
 import { type CSSProperties, Fragment, type ReactNode, useState } from "react";
 
 import { MarkedAvatar } from "@/components/app/MarkedAvatar";
+import { FailureNotice } from "@/components/app/FailureNotice";
 import { WorkTemplateDialog } from "@/components/play/WorkTemplateDialog";
 import {
   AlertDialog,
@@ -15,11 +16,14 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Drawer, DrawerContent, DrawerDescription, DrawerHeader, DrawerTitle } from "@/components/ui/drawer";
 import { Popover, PopoverContent, PopoverDescription, PopoverHeader, PopoverTitle, PopoverTrigger } from "@/components/ui/popover";
+import { Spinner } from "@/components/ui/spinner";
 import { copy } from "@/i18n";
-import type { Character } from "@/lib/api";
+import type { Character, WorkTemplate } from "@/lib/api";
 import { addDays, type CalendarData, type CalendarEvent, eventsOn, partsOf } from "@/lib/calendar";
+import { type Failure, toFailure } from "@/lib/failure";
 import {
   type Board,
   type BlockState,
@@ -34,9 +38,12 @@ import {
   type Job,
   type JobCategory,
   jobNote,
+  moveSchedulePlacement,
   type Occupant,
+  overlapsPlacement,
   pendingJobs,
   type Placement,
+  removeSchedulePlacement,
   shortName,
   startedNote,
   startsFor,
@@ -105,7 +112,10 @@ export function ScheduleWeek({
   who,
   isWide,
   idols,
+  templates,
+  onUseTemplate,
   onDrafts,
+  onScheduleChanged,
   onTemplatesChanged,
 }: {
   /** 看的是哪一周（周号）。 */
@@ -122,7 +132,13 @@ export function ScheduleWeek({
   isWide: boolean;
   /** 有日程的角色，按偶像顺序：自定义工作能给他们。 */
   idols: readonly Character[];
+  /** 制作人的工作模板：可反复取用。 */
+  templates: readonly WorkTemplate[];
+  /** 用模板生成本周的一份工作，返回它（失败时 null）。 */
+  onUseTemplate: (templateId: string, characterId: string) => Promise<Job | null>;
   onDrafts: (drafts: Placement[]) => void;
+  /** 改期或撤下以后重读日程。 */
+  onScheduleChanged: () => void;
   /** 新建或删掉工作模板以后重读日程。 */
   onTemplatesChanged: () => void;
 }) {
@@ -130,8 +146,13 @@ export function ScheduleWeek({
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [cellSheet, setCellSheet] = useState<Opened<Cell>>(null);
   const [jobSheet, setJobSheet] = useState<Opened<Job>>(null);
-  const [blockSheet, setBlockSheet] = useState<Opened<Occupant>>(null);
+  const [blockSheet, setBlockSheet] = useState<Opened<{ occupant: Occupant; canEdit: boolean }>>(null);
   const [templatesOpen, setTemplatesOpen] = useState(false);
+  const [usingTemplate, setUsingTemplate] = useState<string | null>(null);
+  const [moveSheet, setMoveSheet] = useState<Opened<Occupant>>(null);
+  const [cancelSheet, setCancelSheet] = useState<Opened<Occupant>>(null);
+  const [changing, setChanging] = useState(false);
+  const [actionFailure, setActionFailure] = useState<Failure | null>(null);
 
   const range = t.range(dateText(week), dateText(addDays(week, 6)));
   const heading = <WeekHeading range={range} nav={nav} />;
@@ -146,8 +167,16 @@ export function ScheduleWeek({
   }
 
   const pending = isPast ? [] : pendingJobs(board).filter((job) => isShown(job, who));
-  const selected = isWide ? (pending.find((job) => job.id === selectedId) ?? null) : null;
   const isPublished = board.week.published;
+  const selected = isWide ? (board.week.jobs.find((job) => job.id === selectedId) ?? null) : null;
+  const templateRows =
+    isPublished && !isPast
+      ? templates.flatMap((template) =>
+          template.character_ids
+            .filter((id) => who === null || id === who)
+            .map((id) => ({ template, character: characterOf(id) })),
+        )
+      : [];
 
   const { drafts } = board;
   function place(job: Job, { day, slot }: Cell) {
@@ -155,6 +184,46 @@ export function ScheduleWeek({
   }
   function takeBack(job: Job) {
     onDrafts(drafts.filter((p) => p.job_id !== job.id));
+  }
+
+  async function useTemplate(template: WorkTemplate, character: ScheduledCharacter) {
+    setUsingTemplate(`${template.id}:${character.id}`);
+    setActionFailure(null);
+    const job = await onUseTemplate(template.id, character.id);
+    setUsingTemplate(null);
+    if (!job) return;
+    if (isWide) setSelectedId(job.id);
+    else setJobSheet({ value: job, open: true });
+  }
+
+  async function move(occupant: Occupant, cell: Cell) {
+    setChanging(true);
+    setActionFailure(null);
+    try {
+      await moveSchedulePlacement(week, occupant.job.id, cell.day, cell.slot);
+      onScheduleChanged();
+      setMoveSheet((s) => s && { ...s, open: false });
+    } catch (e) {
+      setActionFailure(toFailure(e));
+      setMoveSheet((s) => s && { ...s, open: false });
+    } finally {
+      setChanging(false);
+    }
+  }
+
+  async function cancel(occupant: Occupant) {
+    setChanging(true);
+    setActionFailure(null);
+    try {
+      await removeSchedulePlacement(week, occupant.job.id);
+      onScheduleChanged();
+      setCancelSheet((s) => s && { ...s, open: false });
+    } catch (e) {
+      setActionFailure(toFailure(e));
+      setCancelSheet((s) => s && { ...s, open: false });
+    } finally {
+      setChanging(false);
+    }
   }
 
   const grid = (
@@ -172,13 +241,17 @@ export function ScheduleWeek({
           setSelectedId(null);
         }
       }}
-      onBlock={(occupant) => {
+      onBlock={(occupant, state) => {
         if (isWide) {
           // 草稿拿回待排、选中它，好换个地方放；保存过的由块自己弹说明。
           takeBack(occupant.job);
           setSelectedId(occupant.job.id);
-        } else setBlockSheet({ value: occupant, open: true });
+        } else {
+          setBlockSheet({ value: { occupant, canEdit: occupant.isSaved && state === "saved" }, open: true });
+        }
       }}
+      onEdit={(occupant) => setMoveSheet({ value: occupant, open: true })}
+      onCancel={(occupant) => setCancelSheet({ value: occupant, open: true })}
     />
   );
   const pendingList = isPublished && !isPast && (
@@ -193,18 +266,28 @@ export function ScheduleWeek({
       }
     />
   );
+  const templateBin = isPublished && !isPast && templateRows.length > 0 && (
+    <TemplateBin rows={templateRows} using={usingTemplate} onUse={useTemplate} />
+  );
 
   return (
     <div className="flex flex-col gap-6 md:flex-row md:items-start">
-      {isWide && pendingList && <div className="flex w-64 shrink-0 flex-col md:sticky md:top-0">{pendingList}</div>}
+      {isWide && (pendingList || templateBin) && (
+        <div className="flex w-64 shrink-0 flex-col gap-6 md:sticky md:top-0">
+          {templateBin}
+          {pendingList}
+        </div>
+      )}
       <section aria-label={label} className="flex min-w-0 flex-1 flex-col gap-3">
         {heading}
+        {actionFailure && <FailureNotice failure={actionFailure} />}
         {isPublished ? (
           grid
         ) : (
           <InPlaceOfGrid text={t.unpublished} />
         )}
       </section>
+      {!isWide && templateBin}
       {!isWide && pendingList}
       {!isWide && (
         <>
@@ -236,10 +319,31 @@ export function ScheduleWeek({
               takeBack(job);
               setBlockSheet((s) => s && { ...s, open: false });
             }}
+            onEdit={(occupant) => {
+              setBlockSheet((s) => s && { ...s, open: false });
+              setMoveSheet({ value: occupant, open: true });
+            }}
+            onCancel={(occupant) => {
+              setBlockSheet((s) => s && { ...s, open: false });
+              setCancelSheet({ value: occupant, open: true });
+            }}
             onClose={() => setBlockSheet((s) => s && { ...s, open: false })}
           />
         </>
       )}
+      <MoveDialog
+        sheet={moveSheet}
+        board={board}
+        isChanging={changing}
+        onMove={move}
+        onClose={() => setMoveSheet((s) => s && { ...s, open: false })}
+      />
+      <CancelDialog
+        sheet={cancelSheet}
+        isChanging={changing}
+        onCancel={cancel}
+        onClose={() => setCancelSheet((s) => s && { ...s, open: false })}
+      />
       <WorkTemplateDialog
         open={templatesOpen}
         onOpenChange={setTemplatesOpen}
@@ -268,6 +372,50 @@ export type WeekNav = {
 /** 格子的位置上一块描边，中间一句 muted 的话：本周的工作没发布、往周没排、还没取到。 */
 function InPlaceOfGrid({ text }: { text: string }) {
   return <p className="rounded-lg border py-16 text-center text-body text-muted-foreground">{text}</p>;
+}
+
+/**
+ * 「我的工作」：制作人的工作模板，一条模板给每位绑着的角色一行；点一下就为这一周生成一份新的，接着去点亮起的格子。
+ * 不占待排的项目数，也不会因为排过就消失；放进「只看她」时只留她的那几行。
+ */
+function TemplateBin({
+  rows,
+  using,
+  onUse,
+}: {
+  rows: { template: WorkTemplate; character: ScheduledCharacter }[];
+  using: string | null;
+  onUse: (template: WorkTemplate, character: ScheduledCharacter) => void;
+}) {
+  return (
+    <section aria-labelledby="schedule-templates" className="flex flex-col gap-2">
+      <h2 id="schedule-templates" className="text-header">
+        {t.templates.binTitle}
+      </h2>
+      <p className="text-subtitle text-muted-foreground">{t.templates.binNote}</p>
+      <ul className="flex flex-col">
+        {rows.map(({ template, character }) => {
+          const key = `${template.id}:${character.id}`;
+          return (
+            <li key={key}>
+              <button
+                type="button"
+                disabled={using !== null}
+                onClick={() => onUse(template, character)}
+                className={cn(ROW, "disabled:opacity-50")}
+              >
+                <MarkedAvatar name={character.name} src={character.avatar_url} size="sm" />
+                <span className="min-w-0 truncate text-body">{template.name}</span>
+                <span className="ml-auto shrink-0 text-meta text-muted-foreground">
+                  {shortName(character)} · {t.pending.length(template.length)}
+                </span>
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+    </section>
+  );
 }
 
 /** 「本周 10月19日 – 10月25日」（`range` 是后面的日期），两边上周、下周：往前翻到最早保存过日程的那一周，往后只到已发布的
@@ -315,6 +463,8 @@ function WeekGrid({
   isWide,
   onEmpty,
   onBlock,
+  onEdit,
+  onCancel,
 }: {
   board: Board;
   who: string | null;
@@ -324,7 +474,9 @@ function WeekGrid({
   selected: Job | null;
   isWide: boolean;
   onEmpty: (cell: Cell) => void;
-  onBlock: (occupant: Occupant) => void;
+  onBlock: (occupant: Occupant, state: BlockState) => void;
+  onEdit: (occupant: Occupant) => void;
+  onCancel: (occupant: Occupant) => void;
 }) {
   const litVars = selected ? herStyle(characterOf(selected.character_id)) : undefined;
   return (
@@ -356,6 +508,8 @@ function WeekGrid({
                 isWide={isWide}
                 onEmpty={onEmpty}
                 onBlock={onBlock}
+                onEdit={onEdit}
+                onCancel={onCancel}
               />
             ))}
           </Fragment>
@@ -418,6 +572,8 @@ function GridCell({
   isWide,
   onEmpty,
   onBlock,
+  onEdit,
+  onCancel,
 }: {
   item: GridItem;
   board: Board;
@@ -426,7 +582,9 @@ function GridCell({
   litVars: CSSProperties | undefined;
   isWide: boolean;
   onEmpty: (cell: Cell) => void;
-  onBlock: (occupant: Occupant) => void;
+  onBlock: (occupant: Occupant, state: BlockState) => void;
+  onEdit: (occupant: Occupant) => void;
+  onCancel: (occupant: Occupant) => void;
 }) {
   const isDim = selected !== null;
   if (item.kind === "block") {
@@ -437,7 +595,9 @@ function GridCell({
         character={characterOf(item.occupant.job.character_id)}
         isDim={isDim}
         isWide={isWide}
-        onClick={() => onBlock(item.occupant)}
+        onClick={() => onBlock(item.occupant, item.state)}
+        onEdit={() => onEdit(item.occupant)}
+        onCancel={() => onCancel(item.occupant)}
       />
     );
   }
@@ -487,6 +647,8 @@ function Block({
   isDim,
   isWide,
   onClick,
+  onEdit,
+  onCancel,
 }: {
   occupant: Occupant;
   state: BlockState;
@@ -495,6 +657,8 @@ function Block({
   isDim: boolean;
   isWide: boolean;
   onClick: () => void;
+  onEdit: () => void;
+  onCancel: () => void;
 }) {
   const { job, isSaved } = occupant;
   const Icon = CATEGORY_ICONS[job.category];
@@ -530,7 +694,13 @@ function Block({
           {face}
         </PopoverTrigger>
         <PopoverContent align="start">
-          <JobAbout occupant={occupant} character={character} />
+          <JobAbout
+            occupant={occupant}
+            character={character}
+            canEdit={state === "saved"}
+            onEdit={onEdit}
+            onCancel={onCancel}
+          />
         </PopoverContent>
       </Popover>
     );
@@ -542,8 +712,20 @@ function Block({
   );
 }
 
-/** 电脑上保存过的块弹出的说明：她的头像、谁的哪项、哪天哪几段，和工作的说明。 */
-function JobAbout({ occupant, character }: { occupant: Occupant; character: ScheduledCharacter }) {
+/** 电脑上保存过的块弹出的说明：她的头像、谁的哪项、哪天哪几段，和工作的说明；还没开始时多两个键。 */
+function JobAbout({
+  occupant,
+  character,
+  canEdit,
+  onEdit,
+  onCancel,
+}: {
+  occupant: Occupant;
+  character: ScheduledCharacter;
+  canEdit: boolean;
+  onEdit: () => void;
+  onCancel: () => void;
+}) {
   return (
     <>
       <PopoverHeader className="flex-row items-center gap-2">
@@ -554,6 +736,18 @@ function JobAbout({ occupant, character }: { occupant: Occupant; character: Sche
         </span>
       </PopoverHeader>
       <p>{occupant.job.note}</p>
+      {canEdit ? (
+        <div className="flex items-center gap-2">
+          <Button variant="outline" size="sm" onClick={onEdit}>
+            {t.edit.move}
+          </Button>
+          <Button variant="ghost" size="sm" onClick={onCancel}>
+            {t.edit.cancel}
+          </Button>
+        </div>
+      ) : (
+        <p className="text-subtitle text-muted-foreground">{t.edit.locked}</p>
+      )}
     </>
   );
 }
@@ -764,19 +958,24 @@ function PlaceDrawer({
   );
 }
 
-/** 手机上点了一个工作块：说明；草稿下面多一个「拿回待排」。 */
+/** 手机上点了一个工作块：说明；草稿下面多一个「拿回待排」，保存过还没开始的下面多「改期」「撤下」。 */
 function BlockDrawer({
   sheet,
   characterOf,
   onTakeBack,
+  onEdit,
+  onCancel,
   onClose,
 }: {
-  sheet: Opened<Occupant>;
+  sheet: Opened<{ occupant: Occupant; canEdit: boolean }>;
   characterOf: CharacterOf;
   onTakeBack: (job: Job) => void;
+  onEdit: (occupant: Occupant) => void;
+  onCancel: (occupant: Occupant) => void;
   onClose: () => void;
 }) {
-  const occupant = sheet?.value;
+  const child = sheet?.value;
+  const occupant = child?.occupant;
   const character = occupant && characterOf(occupant.job.character_id);
   return (
     <Drawer open={sheet?.open ?? false} onOpenChange={(open) => !open && onClose()} showSwipeHandle>
@@ -795,11 +994,124 @@ function BlockDrawer({
                   {t.takeBack}
                 </Button>
               )}
+              {occupant.isSaved && child.canEdit && (
+                <div className="flex items-center gap-2">
+                  <Button variant="outline" onClick={() => onEdit(occupant)}>
+                    {t.edit.move}
+                  </Button>
+                  <Button variant="ghost" onClick={() => onCancel(occupant)}>
+                    {t.edit.cancel}
+                  </Button>
+                </div>
+              )}
+              {occupant.isSaved && !child.canEdit && (
+                <p className="text-subtitle text-muted-foreground">{t.edit.locked}</p>
+              )}
             </div>
           </>
         )}
       </DrawerContent>
     </Drawer>
+  );
+}
+
+/**
+ * 保存过的块还没开始时：改到这一周别的格子。列出放得下的时间段，自己原来的那几格不算；选了就调接口，
+ * 不用再点保存。已经开始或做完的块没有这个键。
+ */
+function MoveDialog({
+  sheet,
+  board,
+  isChanging,
+  onMove,
+  onClose,
+}: {
+  sheet: Opened<Occupant>;
+  board: Board | null;
+  isChanging: boolean;
+  onMove: (occupant: Occupant, cell: Cell) => void;
+  onClose: () => void;
+}) {
+  const occupant = sheet?.value;
+  const starts =
+    occupant && board
+      ? startsFor(board, occupant.job).filter(
+          (cell) => !overlapsPlacement(occupant.placement, occupant.job, cell.day, cell.slot),
+        )
+      : [];
+  return (
+    <Dialog open={sheet?.open ?? false} onOpenChange={(open) => !isChanging && !open && onClose()}>
+      <DialogContent className="sm:max-w-md">
+        <DialogHeader>
+          <DialogTitle>{occupant ? t.edit.moveTitle(occupant.job.name) : t.edit.move}</DialogTitle>
+          <DialogDescription>{t.edit.moveDescription}</DialogDescription>
+        </DialogHeader>
+        {starts.length === 0 ? (
+          <p className="text-body text-muted-foreground">{t.edit.moveNone}</p>
+        ) : (
+          <ul className="flex max-h-72 flex-col gap-1 overflow-y-auto">
+            {starts.map((cell) => (
+              <li key={`${cell.day}-${cell.slot}`}>
+                <Button
+                  variant="ghost"
+                  className="w-full justify-start"
+                  disabled={isChanging}
+                  onClick={() => occupant && onMove(occupant, cell)}
+                >
+                  {occupant && whenText({ job_id: occupant.job.id, ...cell }, occupant.job)}
+                </Button>
+              </li>
+            ))}
+          </ul>
+        )}
+        <DialogFooter>
+          <Button variant="outline" onClick={onClose} disabled={isChanging}>
+            {copy.common.cancel}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+/** 撤下一项还没开始的保存：它会回到待排，开始后就不能再撤。 */
+function CancelDialog({
+  sheet,
+  isChanging,
+  onCancel,
+  onClose,
+}: {
+  sheet: Opened<Occupant>;
+  isChanging: boolean;
+  onCancel: (occupant: Occupant) => void;
+  onClose: () => void;
+}) {
+  const occupant = sheet?.value;
+  return (
+    <AlertDialog
+      open={sheet?.open ?? false}
+      onOpenChange={(open) => {
+        if (!open && !isChanging) onClose();
+      }}
+    >
+      <AlertDialogContent>
+        <AlertDialogHeader>
+          <AlertDialogTitle>{t.edit.cancelTitle}</AlertDialogTitle>
+          <AlertDialogDescription>{t.edit.cancelDescription}</AlertDialogDescription>
+        </AlertDialogHeader>
+        <AlertDialogFooter>
+          <AlertDialogCancel disabled={isChanging}>{copy.common.cancel}</AlertDialogCancel>
+          <AlertDialogAction
+            variant="destructive"
+            disabled={isChanging}
+            onClick={() => occupant && onCancel(occupant)}
+          >
+            {isChanging && <Spinner data-icon="inline-start" />}
+            {t.edit.cancelConfirm}
+          </AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
   );
 }
 

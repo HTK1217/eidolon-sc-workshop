@@ -2304,9 +2304,21 @@ export const zh = {
       /** 保存前的确认框。 */
       confirm: {
         title: (n: number) => `保存这 ${n} 项？`,
-        description: "保存后不能更改，也不能撤掉。",
+        description: "保存后，开始前还可以改期或撤下；开始后不能更改。",
         cancel: "再看看",
         save: "保存",
+      },
+      /** 保存过的块还没开始时：改期或撤下。 */
+      edit: {
+        move: "改期",
+        cancel: "撤下",
+        moveTitle: (job: string) => `把「${job}」改到…`,
+        moveDescription: "还没开始，可以换一个时间段。",
+        moveNone: "没有放得下的时间段",
+        cancelTitle: "撤下这项工作？",
+        cancelDescription: "还没开始，撤下后会回到待排；开始以后就不能再改或撤。",
+        cancelConfirm: "撤下",
+        locked: "已经开始了，不能改。",
       },
       /** 保存时没存下的几项：「真乃的拍摄广告：已经开始了，不保存，退回待排。」 */
       whose: (name: string, job: string) => `${name}的${job}`,
@@ -2317,6 +2329,9 @@ export const zh = {
         open: "新建工作",
         title: "工作模板",
         description: "自己写的工作，排进日程以后她会按它来。",
+        /** 周视图里可反复取用的那一栏。 */
+        binTitle: "我的工作",
+        binNote: "点一项，再点格子，就在这周再排一份；模板可以反复用。",
         name: "名字",
         nameHint: "比如：录音",
         note: "说明",

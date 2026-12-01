@@ -44,12 +44,14 @@ import {
   awaitsPast,
   calendarWeeks,
   dayJobs,
+  type Job,
   type Placement,
   pastWeeksIn,
   returnedNote,
   saveSchedule,
   shortName,
   startedNote,
+  useWorkTemplate,
   weekPage,
 } from "@/lib/schedule";
 import { cn } from "@/lib/utils";
@@ -112,6 +114,8 @@ export function CalendarSubpage({ who }: { who: string | null }) {
     schedule,
     scheduleFailure,
     scheduleNow,
+    templates,
+    readTemplates,
     draftsOn,
     keepDraftsOn,
     readSchedule,
@@ -178,7 +182,8 @@ export function CalendarSubpage({ who }: { who: string | null }) {
   if (mode === "week" && schedule.enabled && scheduleNow) {
     const page = weekPage(chosenWeek, schedule, past);
     const weekId = page.id;
-    const board: Board | null = page.week ? { week: page.week, drafts: draftsOn(weekId), now: scheduleNow } : null;
+    const base = page.week;
+    const board: Board | null = base ? { week: base, drafts: draftsOn(weekId), now: scheduleNow } : null;
     const nav: WeekNav = {
       title: page.title,
       hasPrevious: page.hasPrevious,
@@ -215,6 +220,18 @@ export function CalendarSubpage({ who }: { who: string | null }) {
       }
     };
 
+    const useTemplate = async (templateId: string, characterId: string): Promise<Job | null> => {
+      try {
+        const job = await useWorkTemplate(weekId, templateId, characterId);
+        // 生成的那一份在库里是这周的一项工作；重读回来，草稿的校验才认得到它。
+        await readSchedule();
+        return job;
+      } catch (e) {
+        setFailure(toFailure(e));
+        return null;
+      }
+    };
+
     return (
       <PlayShell
         header={header(end)}
@@ -237,8 +254,14 @@ export function CalendarSubpage({ who }: { who: string | null }) {
           who={herId}
           isWide={isWide}
           idols={(characters ?? []).filter((character) => schedule.idols.includes(character.id))}
+          templates={templates ?? []}
+          onUseTemplate={useTemplate}
           onDrafts={(drafts) => keepDraftsOn(weekId, drafts)}
-          onTemplatesChanged={() => void readSchedule()}
+          onScheduleChanged={() => void readSchedule()}
+          onTemplatesChanged={() => {
+            void readSchedule();
+            void readTemplates();
+          }}
         />
       </PlayShell>
     );
