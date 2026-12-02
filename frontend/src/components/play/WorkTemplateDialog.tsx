@@ -151,13 +151,13 @@ export function WorkTemplateDialog({ open, onOpenChange, characters, preselect, 
   return (
     <>
       <Dialog open={open} onOpenChange={(next) => !saving && !deleting && onOpenChange(next)}>
-        <DialogContent className="sm:max-w-lg">
+        <DialogContent className="max-h-[calc(100dvh-2rem)] grid-rows-[auto_minmax(0,1fr)_auto] overflow-hidden sm:max-w-lg">
           <DialogHeader>
             <DialogTitle>{t.templates.title}</DialogTitle>
             <DialogDescription>{t.templates.description}</DialogDescription>
           </DialogHeader>
 
-          <div className="flex min-h-0 flex-col gap-4">
+          <div className="flex min-h-0 flex-col gap-4 overflow-y-auto pr-1 [scrollbar-gutter:stable]">
             <FieldGroup className="gap-3">
               <Field>
                 <FieldLabel htmlFor={`${id}-name`}>{t.templates.name}</FieldLabel>
@@ -226,23 +226,25 @@ export function WorkTemplateDialog({ open, onOpenChange, characters, preselect, 
               <Field>
                 <FieldTitle>{t.templates.characters}</FieldTitle>
                 <FieldDescription>{t.templates.charactersHint}</FieldDescription>
-                <div className="flex max-h-40 flex-col gap-1 overflow-y-auto rounded-lg border p-2">
-                  {characters.map((character) => (
-                    <div key={character.id} className="flex items-center gap-2 py-1">
-                      <Checkbox
-                        id={`${id}-character-${character.id}`}
-                        checked={chosen.has(character.id)}
-                        onCheckedChange={(checked) => toggle(character.id, checked === true)}
-                      />
-                      <label
-                        htmlFor={`${id}-character-${character.id}`}
-                        className="flex min-w-0 flex-1 cursor-pointer items-center gap-2"
-                      >
-                        <MarkedAvatar name={character.name} src={character.avatar_url} size="sm" />
-                        <span className="truncate text-body">{character.name}</span>
-                      </label>
-                    </div>
-                  ))}
+                <div className="overflow-hidden rounded-lg border">
+                  <div className="flex max-h-40 flex-col gap-1 overflow-y-auto p-2 pr-1 [scrollbar-gutter:stable]">
+                    {characters.map((character) => (
+                      <div key={character.id} className="flex items-center gap-2 py-1">
+                        <Checkbox
+                          id={`${id}-character-${character.id}`}
+                          checked={chosen.has(character.id)}
+                          onCheckedChange={(checked) => toggle(character.id, checked === true)}
+                        />
+                        <label
+                          htmlFor={`${id}-character-${character.id}`}
+                          className="flex min-w-0 flex-1 cursor-pointer items-center gap-2"
+                        >
+                          <MarkedAvatar name={character.name} src={character.avatar_url} size="sm" />
+                          <span className="truncate text-body">{character.name}</span>
+                        </label>
+                      </div>
+                    ))}
+                  </div>
                 </div>
               </Field>
             </FieldGroup>
@@ -254,9 +256,9 @@ export function WorkTemplateDialog({ open, onOpenChange, characters, preselect, 
             )}
 
             {templates !== null && templates.length > 0 && (
-              <section className="flex flex-col gap-2">
+              <section className="flex min-h-0 shrink-0 flex-col gap-2">
                 <h3 className="text-sm font-medium">{t.templates.existing}</h3>
-                <ul className="flex flex-col gap-1">
+                <ul className="flex max-h-56 flex-col gap-1 overflow-y-auto pr-1 [scrollbar-gutter:stable]">
                   {templates.map((template) => (
                     <li key={template.id} className="flex min-w-0 items-center gap-2 rounded-lg px-2 py-1.5">
                       <span className="flex min-w-0 flex-1 flex-col">

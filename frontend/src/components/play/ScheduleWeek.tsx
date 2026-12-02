@@ -22,7 +22,7 @@ import { Drawer, DrawerContent, DrawerDescription, DrawerHeader, DrawerTitle } f
 import { Popover, PopoverContent, PopoverDescription, PopoverHeader, PopoverTitle, PopoverTrigger } from "@/components/ui/popover";
 import { Spinner } from "@/components/ui/spinner";
 import { copy } from "@/i18n";
-import type { Character, WorkTemplate } from "@/lib/api";
+import { deleteWorkTemplate, type Character, type WorkTemplate } from "@/lib/api";
 import { addDays, type CalendarData, type CalendarEvent, eventsOn, partsOf } from "@/lib/calendar";
 import { type Failure, toFailure } from "@/lib/failure";
 import {
@@ -63,6 +63,7 @@ import {
   PracticeJobIcon,
   PreviousMonthIcon,
   PrivateJobIcon,
+  TrashIcon,
 } from "@/theme/icons";
 
 const t = copy.play.schedule;
@@ -86,6 +87,10 @@ export type CharacterOf = (id: string) => ScheduledCharacter;
 /** 待排、抽屉里一行一项的按钮。 */
 const ROW =
   "flex w-full min-w-0 items-center gap-2 rounded-lg px-2 py-2 text-left outline-none hover:bg-muted/60 focus-visible:ring-3 focus-visible:ring-ring/50";
+
+/** 「我的工作」一行：和待排一样，但右边还要放一个删除键。 */
+const BIN_ROW =
+  "flex min-w-0 flex-1 items-center gap-2 rounded-lg px-2 py-2 text-left outline-none hover:bg-muted/60 focus-visible:ring-3 focus-visible:ring-ring/50";
 
 /** 她的颜色，注入到一块上；没有颜色的不注入。 */
 function herStyle({ color }: ScheduledCharacter): CSSProperties | undefined {
@@ -153,6 +158,8 @@ export function ScheduleWeek({
   const [jobSheet, setJobSheet] = useState<Opened<Job>>(null);
   const [blockSheet, setBlockSheet] = useState<Opened<{ occupant: Occupant; canEdit: boolean }>>(null);
   const [templatesOpen, setTemplatesOpen] = useState(false);
+  const [templateToDelete, setTemplateToDelete] = useState<WorkTemplate | null>(null);
+  const [deletingTemplate, setDeletingTemplate] = useState(false);
   const [usingTemplate, setUsingTemplate] = useState<string | null>(null);
   const [moveSheet, setMoveSheet] = useState<Opened<Occupant>>(null);
   const [cancelSheet, setCancelSheet] = useState<Opened<Occupant>>(null);
@@ -212,6 +219,21 @@ export function ScheduleWeek({
     if (!job) return;
     if (isWide) setSelectedId(job.id);
     else setJobSheet({ value: job, open: true });
+  }
+
+  async function removeTemplate(template: WorkTemplate) {
+    setDeletingTemplate(true);
+    setActionFailure(null);
+    try {
+      await deleteWorkTemplate(template.id);
+      setTemplateToDelete(null);
+      onTemplatesChanged();
+    } catch (e) {
+      setActionFailure(toFailure(e));
+      setTemplateToDelete(null);
+    } finally {
+      setDeletingTemplate(false);
+    }
   }
 
   async function move(occupant: Occupant, cell: Cell) {
@@ -286,7 +308,12 @@ export function ScheduleWeek({
     />
   );
   const templateBin = isPublished && !isPast && templateRows.length > 0 && (
-    <TemplateBin rows={templateRows} using={usingTemplate} onUse={useTemplate} />
+    <TemplateBin
+      rows={templateRows}
+      using={usingTemplate}
+      onUse={useTemplate}
+      onDelete={setTemplateToDelete}
+    />
   );
 
   return (
@@ -371,6 +398,30 @@ export function ScheduleWeek({
         preselect={who}
         onChanged={onTemplatesChanged}
       />
+      <AlertDialog
+        open={templateToDelete !== null}
+        onOpenChange={(open) => {
+          if (!open && !deletingTemplate) setTemplateToDelete(null);
+        }}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>{t.templates.deleteTitle}</AlertDialogTitle>
+            <AlertDialogDescription>{t.templates.deleteDescription}</AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={deletingTemplate}>{copy.common.cancel}</AlertDialogCancel>
+            <AlertDialogAction
+              variant="destructive"
+              disabled={deletingTemplate}
+              onClick={() => templateToDelete && removeTemplate(templateToDelete)}
+            >
+              {deletingTemplate && <Spinner data-icon="inline-start" />}
+              {deletingTemplate ? t.templates.deleting : t.templates.delete}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   );
 }
@@ -402,10 +453,12 @@ function TemplateBin({
   rows,
   using,
   onUse,
+  onDelete,
 }: {
   rows: { template: WorkTemplate; character: ScheduledCharacter }[];
   using: string | null;
   onUse: (template: WorkTemplate, character: ScheduledCharacter) => void;
+  onDelete: (template: WorkTemplate) => void;
 }) {
   return (
     <section aria-labelledby="schedule-templates" className="flex flex-col gap-2">
@@ -413,16 +466,16 @@ function TemplateBin({
         {t.templates.binTitle}
       </h2>
       <p className="text-subtitle text-muted-foreground">{t.templates.binNote}</p>
-      <ul className="flex flex-col">
+      <ul className="flex max-h-80 flex-col overflow-y-auto pr-1 [scrollbar-gutter:stable]">
         {rows.map(({ template, character }) => {
           const key = `${template.id}:${character.id}`;
           return (
-            <li key={key}>
+            <li key={key} className="flex items-center gap-1">
               <button
                 type="button"
                 disabled={using !== null}
                 onClick={() => onUse(template, character)}
-                className={cn(ROW, "disabled:opacity-50")}
+                className={cn(BIN_ROW, "disabled:opacity-50")}
               >
                 <MarkedAvatar name={character.name} src={character.avatar_url} size="sm" />
                 <span className="min-w-0 truncate text-body">{template.name}</span>
@@ -430,6 +483,16 @@ function TemplateBin({
                   {shortName(character)} · {t.pending.length(template.length)}
                 </span>
               </button>
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-sm"
+                disabled={using !== null}
+                aria-label={t.templates.deleteLabel(template.name)}
+                onClick={() => onDelete(template)}
+              >
+                <TrashIcon />
+              </Button>
             </li>
           );
         })}
