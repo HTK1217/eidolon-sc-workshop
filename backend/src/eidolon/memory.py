@@ -380,7 +380,9 @@ class Memories:
             else None
         )
         self._pending: dict[str, set[asyncio.Task[None]]] = {}  # user id → writing
-        self._clearings: dict[str, int] = {}  # user id → how many times cleared
+        self._clearings: dict[str, int] = {}  # user id → how many times all cleared
+        self._owner_clearings: dict[tuple[str, str], int] = {}
+        """(user id, owner id) → how many times that book was cleared."""
 
     async def begin(
         self,
@@ -392,7 +394,10 @@ class Memories:
         """Begin a turn of `conversation`, whose user is in `timezone`, once what their
         earlier turns are writing down is written (a while at most). The turn writes down
         with `llm`, held on to with `hold` (see `TurnLLMs.hold_background`) until written."""
-        clearings = self._clearings.get(conversation.user_id, 0)
+        clearings = (
+            self._clearings.get(conversation.user_id, 0),
+            self._owner_clearings.get((conversation.user_id, conversation.character_id), 0),
+        )
         await self._settle(conversation.user_id)
         return MemoryTurn(self, conversation, timezone, clearings, llm, hold)
 
@@ -411,7 +416,11 @@ class Memories:
     async def clear(self, user_id: str, owner_character_id: str | None = None) -> None:
         """Forget all of the user's memories, or only those `owner_character_id` remembers,
         including those their turns so far are still writing down."""
-        self._clearings[user_id] = self._clearings.get(user_id, 0) + 1
+        if owner_character_id is None:
+            self._clearings[user_id] = self._clearings.get(user_id, 0) + 1
+        else:
+            key = (user_id, owner_character_id)
+            self._owner_clearings[key] = self._owner_clearings.get(key, 0) + 1
         await self._settle(user_id)
         await self._db.write(_clear, user_id, owner_character_id)
 
@@ -621,7 +630,7 @@ class Memories:
         self,
         conversation: Conversation,
         timezone: str,
-        clearings: int,
+        clearings: tuple[int, int],
         llm: ChatLLM,
         hold: Callable[[], Callable[[], None]] | None,
         history: Sequence[Message],
@@ -660,7 +669,7 @@ class Memories:
         services: _Services,
         llm: ChatLLM,
         conversation: Conversation,
-        clearings: int,
+        clearings: tuple[int, int],
         history: Sequence[Message],
         text: str,
         reply: Message,
@@ -686,7 +695,13 @@ class Memories:
                     len(answer), conversation.id,
                 )
                 return
-            if self._clearings.get(user_id, 0) != clearings:
+            user_cleared, owner_cleared = clearings
+            if (
+                self._clearings.get(user_id, 0) != user_cleared
+                or self._owner_clearings.get(
+                    (user_id, conversation.character_id), 0
+                ) != owner_cleared
+            ):
                 return  # cleared since the turn began
             added = await self._db.write(self._add, conversation, written, shown, now)
         except Exception:
@@ -1027,7 +1042,7 @@ class MemoryTurn:
         memories: Memories,
         conversation: Conversation,
         timezone: str,
-        clearings: int,
+        clearings: tuple[int, int],
         llm: ChatLLM,
         hold: Callable[[], Callable[[], None]] | None = None,
     ) -> None:
