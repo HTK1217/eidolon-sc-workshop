@@ -12,6 +12,7 @@ import { formatTimestamp } from "@/lib/timestamp";
 import {
   listWorkgroups,
   previewText,
+  WORKGROUPS_CHANGED,
   type WorkgroupSummary,
 } from "@/lib/workgroups";
 import { cn } from "@/lib/utils";
@@ -51,7 +52,11 @@ export function WorkgroupList({ selectedId }: { selectedId: string | null }) {
   useEffect(() => {
     load();
     const timer = window.setInterval(load, POLL_MS);
-    return () => window.clearInterval(timer);
+    window.addEventListener(WORKGROUPS_CHANGED, load);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener(WORKGROUPS_CHANGED, load);
+    };
   }, [load]);
 
   return (

@@ -18,6 +18,7 @@ import {
   getWorkgroup,
   sayInWorkgroup,
   topicLineCount,
+  workgroupsChanged,
   type WorkgroupDetail,
   type WorkgroupMessage,
 } from "@/lib/workgroups";
@@ -110,6 +111,7 @@ export function WorkgroupChat({
         setGroup(state);
         setDraft("");
         setSending(false);
+        workgroupsChanged();
       },
       () => {
         setSendFailed(true);
@@ -172,17 +174,9 @@ export function WorkgroupChat({
           </Empty>
         ) : (
           <div className="mx-auto flex w-full max-w-3xl flex-col gap-3">
-            {group.messages.map((message, index) => {
-              const previous = group.messages[index - 1];
-              return (
-                <div key={message.id} className="flex flex-col gap-3">
-                  {previous && previous.topic_no !== message.topic_no && (
-                    <TopicDivider createdAt={message.created_at} />
-                  )}
-                  <Line message={message} byId={byId} />
-                </div>
-              );
-            })}
+            {group.messages.map((message) => (
+              <Line key={message.id} message={message} byId={byId} />
+            ))}
             <div ref={bottom} />
           </div>
         )}
@@ -230,8 +224,14 @@ export function WorkgroupChat({
           group={group}
           open={settingsOpen}
           onOpenChange={setSettingsOpen}
-          onSaved={(updated) => setGroup(updated)}
-          onDissolved={() => router.replace("/workgroups")}
+          onSaved={(updated) => {
+            setGroup(updated);
+            workgroupsChanged();
+          }}
+          onDissolved={() => {
+            workgroupsChanged();
+            router.replace("/workgroups");
+          }}
         />
       )}
     </div>
@@ -294,20 +294,6 @@ function Line({
           </BubbleContent>
         </Bubble>
       </div>
-    </div>
-  );
-}
-
-/** 换了一个话题：一条和对话页的日期条同样样子的分隔线。 */
-function TopicDivider({ createdAt }: { createdAt: string }) {
-  return (
-    <div className="my-1 flex items-center gap-2 text-meta text-muted-foreground">
-      <span className="h-px flex-1 bg-border" />
-      <span>{t.topicNew}</span>
-      <time dateTime={createdAt}>
-        {formatTimestamp(createdAt, { format: "auto", now: new Date() })}
-      </time>
-      <span className="h-px flex-1 bg-border" />
     </div>
   );
 }

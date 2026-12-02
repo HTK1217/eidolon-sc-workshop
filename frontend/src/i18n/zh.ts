@@ -93,7 +93,6 @@ export const zh = {
     sayFailed: "这句话没能发出去",
     settingsFailed: "设置没保存成功",
     dissolveFailed: "工作群没能解散",
-    topicNew: "新话题",
     count: (n: number) => `${n} 位`,
   },
   /** 朋友圈页（GLOSSARY.md「朋友圈」，DESIGN.md「朋友圈页」）。 */

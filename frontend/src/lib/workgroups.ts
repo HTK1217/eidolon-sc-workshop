@@ -3,6 +3,13 @@
 
 import { api, json } from "@/lib/api";
 
+/** 群列表该重读了：群里多了一句、改了名或者解散了。列表栏监听它，不用等下一次轮询。 */
+export const WORKGROUPS_CHANGED = "eidolon:workgroups-changed";
+
+export function workgroupsChanged(): void {
+  window.dispatchEvent(new Event(WORKGROUPS_CHANGED));
+}
+
 /** One character in a group, as the group API names her. */
 export type WorkgroupMember = { id: string; name: string };
 
