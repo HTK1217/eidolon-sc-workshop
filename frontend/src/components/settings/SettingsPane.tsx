@@ -9,12 +9,24 @@ import type { SettingsCategory } from "@/lib/settingsCategory";
  * 设置的二级页面（DESIGN.md「设置页」）：页首是类别名，手机上左边一个返回键回到一级列表（电脑上和一级并排，不要返回键）；
  * 内容是居中、最宽 640px 的一栏。占满设置 layout 给它的右栏（手机上是整页）。
  */
-export function SettingsPane({ category, end, children }: { category: SettingsCategory; end?: ReactNode; children: ReactNode }) {
+export function SettingsPane({
+  category,
+  end,
+  width = "column",
+  children,
+}: {
+  category: SettingsCategory;
+  end?: ReactNode;
+  /** `wide` 给记忆这类要用整行选人的页面；默认还是 640px 的一栏。 */
+  width?: "column" | "wide" | "full";
+  children: ReactNode;
+}) {
   return (
     <PageShell
       header={
         <SubpageHeader title={copy.settings.categories[category]} backHref="/settings" isBackNarrowOnly end={end} />
       }
+      width={width}
       isInShell
     >
       {children}

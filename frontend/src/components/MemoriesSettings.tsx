@@ -274,6 +274,7 @@ export function MemoriesSettings() {
   return (
     <SettingsPane
       category="memories"
+      width="wide"
       end={
         hasMemories && (
           <Button
