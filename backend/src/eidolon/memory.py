@@ -79,21 +79,24 @@ MAX_LATEST = 5
 ANOTHER_IDOL = "事务所的另一位偶像"
 """Who a memory was told to, when that character has been removed from the configuration."""
 
-# `memories` predates this module and keeps the columns and constraints it had in the
-# store; `memory_vectors` holds each memory's embedding, per embedding model.
-_SCHEMA = """
+# `memories` predates this module and keeps the columns it had in the store, with the
+# ownership added later (see `_open`); `memory_vectors` holds each memory's embedding, per
+# embedding model. One thing may be remembered by two characters, so a memory is unique to
+# its owner, not to the user.
+_TABLE = """
 CREATE TABLE IF NOT EXISTS memories (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     user_id TEXT NOT NULL REFERENCES users(id),
+    owner_character_id TEXT NOT NULL,
     source_character_id TEXT NOT NULL,
     conversation_id TEXT REFERENCES conversations(id),
     text TEXT NOT NULL,
     created_at TEXT NOT NULL,
     superseded_by INTEGER,
-    UNIQUE (user_id, text)
+    learned_via TEXT NOT NULL DEFAULT 'told',
+    heard_from_character_id TEXT,
+    relay_depth INTEGER NOT NULL DEFAULT 0
 );
--- Deleting a conversation clears this from the memories written down in it.
-CREATE INDEX IF NOT EXISTS memories_by_conversation ON memories(conversation_id);
 CREATE TABLE IF NOT EXISTS memory_vectors (
     memory_id INTEGER NOT NULL,
     user_id TEXT NOT NULL,
@@ -101,27 +104,57 @@ CREATE TABLE IF NOT EXISTS memory_vectors (
     embedding BLOB NOT NULL,
     PRIMARY KEY (memory_id, model)
 );
+"""
+_INDEXES = """
+CREATE UNIQUE INDEX IF NOT EXISTS memories_by_owner
+    ON memories(user_id, owner_character_id, text);
+CREATE INDEX IF NOT EXISTS memories_by_owner_lookup
+    ON memories(user_id, owner_character_id, superseded_by);
+-- Deleting a conversation clears this from the memories written down in it.
+CREATE INDEX IF NOT EXISTS memories_by_conversation ON memories(conversation_id);
 CREATE INDEX IF NOT EXISTS memory_vectors_by_user ON memory_vectors(user_id, model);
 """
 
 
 @dataclass(frozen=True)
 class Memory:
-    """Something about a user worth keeping across conversations, written in Chinese,
-    with the character it was told to (its source character)."""
+    """Something about a user worth keeping across conversations, written in Chinese, and
+    the character it belongs to: the one who remembers it, whether she was told it or heard
+    it from someone else."""
 
     id: int
     user_id: str
+    owner_character_id: str
+    """The character who remembers it; only she may supersede it."""
+    owner_character_name: str | None
+    """None if that character has been removed from the configuration."""
     source_character_id: str
+    """The character the producer first told it to (A, in a relay); kept to trace where it
+    came from, never shown to her."""
     source_character_name: str | None
     """None if that character has been removed from the configuration."""
     text: str
     created_at: str
     """When it was told, as an ISO timestamp in UTC."""
     superseded_by: int | None = None
-    """The memory that superseded it, None while it holds (ADR-0014)."""
+    """The memory of the same owner that superseded it, None while it holds (ADR-0014)."""
     conversation_id: str | None = None
     """The conversation it was told in; None if that is not known or no longer there."""
+    learned_via: str = "told"
+    """`told` when she was told it, `relay` when she heard it from someone else."""
+    heard_from_character_id: str | None = None
+    """For a relayed memory, the one she heard it from (B, when C heard it from B); None
+    for one she was told."""
+    heard_from_character_name: str | None = None
+    """None if that character has been removed from the configuration."""
+    relay_depth: int = 0
+    """0 when she was told it, 1 when she heard it from the one told, 2 when she heard it
+    from someone who heard it."""
+
+    @property
+    def holding(self) -> bool:
+        """Whether it still holds, not superseded by a later memory of hers."""
+        return self.superseded_by is None
 
 
 PackageKey = int | str
@@ -140,40 +173,54 @@ class CarriedMemory:
     superseded_by: PackageKey | None
     conversation_id: str | None
     """The conversation here it was told in, None if it is not here."""
+    owner_character_id: str | None = None
+    """The character who remembers it; None for a package from before ownership, which
+    gives it to the one it was told to."""
+    learned_via: str = "told"
+    heard_from_character_id: str | None = None
+    relay_depth: int = 0
 
 
 def add_carried(db: sqlite3.Connection, user_id: str, carried: Sequence[CarriedMemory]) -> int:
     """Add the memories `carried` to the user's through `db`, in the caller's transaction;
-    returns how many were new. One whose text the user already has is not added again; what
-    supersedes it, or what it says supersedes it, is the one already here. The new ones are
-    superseded as the package says, by new ones or ones already here; those already here are
-    left as they are, their superseding too. Their source characters are kept as they are,
-    here or not. They are embedded afterwards, outside the transaction (`embed_carried`)."""
+    returns how many were new. One whose text the user already has in that owner's book is
+    not added again; what supersedes it, or what it says supersedes it, is the one already
+    here. The new ones are superseded as the package says, by new ones or ones already
+    here, but only within one owner's book; those already here are left as they are, their
+    superseding too. Their source characters are kept as they are, here or not. They are
+    embedded afterwards, outside the transaction (`embed_carried`)."""
+    owners: dict[PackageKey, str] = {}
+    owners.update({m.key: m.owner_character_id or m.source_character_id for m in carried})
     ids: dict[PackageKey, int] = {}
     new: list[CarriedMemory] = []
     for memory in carried:
+        owner = memory.owner_character_id or memory.source_character_id
         kept = db.execute(
-            "SELECT id FROM memories WHERE user_id = ? AND text = ?", (user_id, memory.text)
+            "SELECT id FROM memories WHERE user_id = ? AND owner_character_id = ? AND text = ?",
+            (user_id, owner, memory.text),
         ).fetchone()
         if kept is not None:
             ids[memory.key] = kept[0]
             continue
         cursor = db.execute(
             "INSERT INTO memories"
-            " (user_id, source_character_id, conversation_id, text, created_at)"
-            " VALUES (?, ?, ?, ?, ?)",
-            (user_id, memory.source_character_id, memory.conversation_id, memory.text,
-             memory.created_at),
+            " (user_id, owner_character_id, source_character_id, conversation_id, text,"
+            " created_at, learned_via, heard_from_character_id, relay_depth)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (user_id, owner, memory.source_character_id, memory.conversation_id, memory.text,
+             memory.created_at, memory.learned_via, memory.heard_from_character_id,
+             memory.relay_depth),
         )
         assert cursor.lastrowid is not None
         ids[memory.key] = cursor.lastrowid
         new.append(memory)
     db.executemany(
-        "UPDATE memories SET superseded_by = ? WHERE id = ?",
+        "UPDATE memories SET superseded_by = ? WHERE id = ? AND owner_character_id = ?",
         [
-            (ids[m.superseded_by], ids[m.key])
+            (ids[m.superseded_by], ids[m.key], owners[m.key])
             for m in new
             if m.superseded_by is not None and ids[m.superseded_by] != ids[m.key]
+            and owners.get(m.superseded_by) == owners[m.key]
         ],
     )
     return len(new)
@@ -541,8 +588,9 @@ class Memories:
     def read_kept(self, db: sqlite3.Connection, user_id: str) -> list[Memory]:
         """What `kept` reads, read through `db`: for a data package too."""
         rows = db.execute(
-            "SELECT id, user_id, source_character_id, text, created_at, superseded_by,"
-            " conversation_id FROM memories WHERE user_id = ? ORDER BY id",
+            "SELECT id, user_id, owner_character_id, source_character_id, text, created_at,"
+            " superseded_by, conversation_id, learned_via, heard_from_character_id,"
+            " relay_depth FROM memories WHERE user_id = ? ORDER BY id",
             (user_id,),
         ).fetchall()
         return [self._memory(*row) for row in rows]
@@ -555,13 +603,19 @@ class Memories:
         return self.read_kept(db, user_id), _stored_vectors(db, user_id, model)
 
     def _memory(
-        self, id: int, user_id: str, source_character_id: str, text: str, created_at: str,
-        superseded_by: int | None = None, conversation_id: str | None = None,
+        self, id: int, user_id: str, owner_character_id: str, source_character_id: str,
+        text: str, created_at: str, superseded_by: int | None = None,
+        conversation_id: str | None = None, learned_via: str = "told",
+        heard_from_character_id: str | None = None, relay_depth: int = 0,
     ) -> Memory:
+        owner = self._characters.get(owner_character_id)
         source = self._characters.get(source_character_id)
+        heard = self._characters.get(heard_from_character_id or "")
         return Memory(
-            id, user_id, source_character_id, source.name if source else None, text,
-            created_at, superseded_by, conversation_id,
+            id, user_id, owner_character_id, owner.name if owner else None,
+            source_character_id, source.name if source else None, text, created_at,
+            superseded_by, conversation_id, learned_via, heard_from_character_id,
+            heard.name if heard else None, relay_depth,
         )
 
     def _add(
@@ -578,27 +632,31 @@ class Memories:
         has is left out, or if superseded, holds again and supersedes what it names."""
         added = []
         user_id = conversation.user_id
+        owner_character_id = conversation.character_id
         created_at = now.astimezone(UTC).isoformat()
         for memory in written:
             kept = db.execute(
                 "SELECT id, superseded_by IS NOT NULL FROM memories"
-                " WHERE user_id = ? AND text = ?",
-                (user_id, memory.text),
+                " WHERE user_id = ? AND owner_character_id = ? AND text = ?",
+                (user_id, owner_character_id, memory.text),
             ).fetchone()
             if kept is None:
                 # Its conversation may have been deleted since the turn (GLOSSARY.md
                 # 「历史对话」): the memory is kept all the same, saying where no longer.
                 cursor = db.execute(
                     "INSERT INTO memories"
-                    " (user_id, source_character_id, conversation_id, text, created_at)"
-                    " VALUES (?, ?, (SELECT id FROM conversations WHERE id = ?), ?, ?)",
-                    (user_id, conversation.character_id, conversation.id, memory.text,
-                     created_at),
+                    " (user_id, owner_character_id, source_character_id, conversation_id,"
+                    "  text, created_at, learned_via, heard_from_character_id, relay_depth)"
+                    " VALUES (?, ?, ?, (SELECT id FROM conversations WHERE id = ?), ?, ?,"
+                    "  'told', NULL, 0)",
+                    (user_id, owner_character_id, owner_character_id, conversation.id,
+                     memory.text, created_at),
                 )
                 assert cursor.lastrowid is not None
                 id = cursor.lastrowid
                 added.append(self._memory(
-                    id, user_id, conversation.character_id, memory.text, created_at
+                    id, user_id, owner_character_id, owner_character_id, memory.text,
+                    created_at,
                 ))
             else:
                 id, superseded = kept
@@ -648,10 +706,57 @@ class Memories:
 
 
 def _open(db: sqlite3.Connection) -> None:
-    db.executescript(_SCHEMA)
+    """Create the tables, and bring a database from before ownership up to it.
+
+    The unique index `UNIQUE (user_id, text)` a database from before ownership has cannot
+    be dropped in place, so its `memories` table is rebuilt: every memory is kept as it
+    was, given its one owner (the character it was told to), `told`, a depth of 0 and no
+    one to have heard it from. Rebuilding is destructive: back the database up first.
+    """
+    existed = db.execute(
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'memories'"
+    ).fetchone() is not None
+    db.executescript(_TABLE)
+    if existed and _rebuild_needed(db):
+        _rebuild_memories(db)
+    db.executescript(_INDEXES)
+
+
+def _rebuild_needed(db: sqlite3.Connection) -> bool:
+    """Whether `memories` is from before ownership, or does not keep a memory unique to its
+    owner, and so must be rebuilt."""
     columns = {row[1] for row in db.execute("PRAGMA table_info(memories)")}
-    if "superseded_by" not in columns:  # kept from before superseding: all hold
-        db.execute("ALTER TABLE memories ADD COLUMN superseded_by INTEGER")
+    if "owner_character_id" not in columns:
+        return True
+    for index in db.execute("PRAGMA index_list(memories)").fetchall():
+        unique, name = index[2], index[1]
+        if not unique:
+            continue
+        indexed = [row[2] for row in db.execute(f"PRAGMA index_info({name!r})")]
+        if indexed == ["user_id", "owner_character_id", "text"]:
+            return False
+    return True
+
+
+def _rebuild_memories(db: sqlite3.Connection) -> None:
+    """Rebuild `memories` with ownership, keeping every row as it was; see `_open`."""
+    columns = {row[1] for row in db.execute("PRAGMA table_info(memories)")}
+    owner = "owner_character_id" if "owner_character_id" in columns else "source_character_id"
+    learned = "COALESCE(learned_via, 'told')" if "learned_via" in columns else "'told'"
+    heard = "heard_from_character_id" if "heard_from_character_id" in columns else "NULL"
+    depth = "COALESCE(relay_depth, 0)" if "relay_depth" in columns else "0"
+    superseded = "superseded_by" if "superseded_by" in columns else "NULL"
+    db.execute("ALTER TABLE memories RENAME TO memories_before_ownership")
+    db.executescript(_TABLE)
+    db.execute(
+        "INSERT INTO memories"
+        " (id, user_id, owner_character_id, source_character_id, conversation_id, text,"
+        "  created_at, superseded_by, learned_via, heard_from_character_id, relay_depth)"
+        f" SELECT id, user_id, {owner}, source_character_id, conversation_id, text,"
+        f"  created_at, {superseded}, {learned}, {heard}, {depth}"
+        " FROM memories_before_ownership"
+    )
+    db.execute("DROP TABLE memories_before_ownership")
 
 
 def _delete(db: sqlite3.Connection, user_id: str, memory_id: int) -> bool:

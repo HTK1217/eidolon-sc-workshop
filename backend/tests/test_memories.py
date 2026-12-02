@@ -652,3 +652,47 @@ async def test_memories_kept_before_superseding_all_hold(tmp_path: Path, world: 
 
     assert (cat.text, cat.superseded_by) == (CAT, None)
     assert CAT in section
+
+
+async def test_a_database_from_before_ownership_keeps_every_memory_and_its_owner(
+    world: World,
+):
+    """The migration rebuilds `memories` to keep one text per owner instead of per user:
+    every row stays, its owner is the character it was told to, and the same thing may
+    then be remembered by another character."""
+    path = world.db.path
+    with sqlite3.connect(path) as db:
+        db.execute(
+            "CREATE TABLE memories (id INTEGER PRIMARY KEY AUTOINCREMENT,"
+            " user_id TEXT NOT NULL REFERENCES users(id), source_character_id TEXT NOT NULL,"
+            " conversation_id TEXT REFERENCES conversations(id), text TEXT NOT NULL,"
+            " created_at TEXT NOT NULL, superseded_by INTEGER, UNIQUE (user_id, text))"
+        )
+        db.executemany(
+            "INSERT INTO memories (id, user_id, source_character_id, text, created_at,"
+            " superseded_by) VALUES (?, ?, ?, ?, ?, ?)",
+            [
+                (1, world.producer, "mano", OSAKA, NOW.isoformat(), 2),
+                (2, world.producer, "mano", TOKYO, NOW.isoformat(), None),
+                (3, world.producer, "kogane", DOG, NOW.isoformat(), None),
+            ],
+        )
+    memories = Memories(world.db, world.characters, lambda: NOW)
+    kept = await memories.entries(world.producer)
+    await memories.aclose()
+
+    assert [(m.id, m.text, m.owner_character_id, m.source_character_id, m.superseded_by)
+            for m in kept] == [
+        (3, DOG, "kogane", "kogane", None),
+        (2, TOKYO, "mano", "mano", None),
+        (1, OSAKA, "mano", "mano", 2),
+    ]
+    assert all(m.learned_via == "told" and m.relay_depth == 0 for m in kept)
+    # The same text may now be kept by another character too.
+    with sqlite3.connect(path) as db:
+        db.execute(
+            "INSERT INTO memories (user_id, owner_character_id, source_character_id, text,"
+            " created_at) VALUES (?, 'kogane', 'mano', ?, ?)",
+            (world.producer, OSAKA, NOW.isoformat()),
+        )
+        assert db.execute("SELECT COUNT(*) FROM memories").fetchone() == (4,)
