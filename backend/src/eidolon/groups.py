@@ -735,7 +735,7 @@ class Groups:
             }
         state = {
             "群聊": "\n".join(_line_in_prompt(line) for line in recent) or "（还没有人说话）",
-            "制作人刚说": latest,
+            "最新的一句话": latest,
             "本话题已经说了几句": len(
                 [line for line in lines if line["speaker"] != USER_SPEAKER]
             ),
