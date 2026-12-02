@@ -74,14 +74,14 @@ export function NotebookCopyDialog({ open, onOpenChange, source, notes, characte
 
   return (
     <Dialog open={open} onOpenChange={(next) => !copying && onOpenChange(next)}>
-      <DialogContent className="sm:max-w-md">
-        <DialogHeader>
+      <DialogContent className="max-h-[calc(100dvh-2rem)] min-w-0 grid-rows-[auto_minmax(0,1fr)_auto] sm:max-w-md">
+        <DialogHeader className="min-w-0">
           <DialogTitle>{t.copyTitle}</DialogTitle>
           <DialogDescription>{t.copyDescription(source.name)}</DialogDescription>
         </DialogHeader>
 
-        <div className="flex min-h-0 flex-col gap-4">
-          <section className="flex flex-col gap-2">
+        <div className="flex min-h-0 min-w-0 flex-col gap-4 overflow-y-auto">
+          <section className="flex min-w-0 flex-col gap-2">
             <div className="flex items-center justify-between gap-2">
               <h3 className="text-sm font-medium">
                 {t.copyNotes} <span className="text-subtitle text-muted-foreground tabular-nums">{chosenNotes.size}/{notes.length}</span>
@@ -107,9 +107,9 @@ export function NotebookCopyDialog({ open, onOpenChange, source, notes, characte
                 </Button>
               </div>
             </div>
-            <div className="flex max-h-48 flex-col gap-1 overflow-y-auto rounded-lg border p-2">
+            <div className="flex max-h-48 min-w-0 flex-col gap-1 overflow-x-hidden overflow-y-auto rounded-lg border p-2">
               {notes.map((note) => (
-                <div key={note.id} className="flex items-start gap-2 py-1">
+                <div key={note.id} className="flex min-w-0 items-start gap-2 py-1">
                   <Checkbox
                     id={`${id}-note-${note.id}`}
                     className="mt-0.5"
@@ -119,24 +119,24 @@ export function NotebookCopyDialog({ open, onOpenChange, source, notes, characte
                     }
                   />
                   <label htmlFor={`${id}-note-${note.id}`} className="min-w-0 flex-1 cursor-pointer">
-                    <span className="block text-body break-words">{note.topic}</span>
-                    <span className="block truncate text-subtitle text-muted-foreground">{note.body}</span>
+                    <span className="line-clamp-2 text-body break-all">{note.topic}</span>
+                    <span className="block w-full truncate text-subtitle text-muted-foreground">{note.body}</span>
                   </label>
                 </div>
               ))}
             </div>
           </section>
 
-          <section className="flex flex-col gap-2">
+          <section className="flex min-w-0 flex-col gap-2">
             <h3 className="text-sm font-medium">
               {t.copyTargets} <span className="text-subtitle text-muted-foreground tabular-nums">{chosenTargets.size}/{targets.length}</span>
             </h3>
             {targets.length === 0 ? (
               <p className="text-body text-muted-foreground">{t.copyNoTargets}</p>
             ) : (
-              <div className="flex max-h-48 flex-col gap-1 overflow-y-auto rounded-lg border p-2">
+              <div className="flex max-h-48 min-w-0 flex-col gap-1 overflow-x-hidden overflow-y-auto rounded-lg border p-2">
                 {targets.map((character) => (
-                  <div key={character.id} className="flex items-center gap-2 py-1">
+                  <div key={character.id} className="flex min-w-0 items-center gap-2 py-1">
                     <Checkbox
                       id={`${id}-target-${character.id}`}
                       checked={chosenTargets.has(character.id)}
@@ -149,7 +149,7 @@ export function NotebookCopyDialog({ open, onOpenChange, source, notes, characte
                       className="flex min-w-0 flex-1 cursor-pointer items-center gap-2"
                     >
                       <MarkedAvatar name={character.name} src={character.avatar_url} size="sm" />
-                      <span className="truncate text-body">{character.name}</span>
+                      <span className="min-w-0 truncate text-body">{character.name}</span>
                     </label>
                   </div>
                 ))}
@@ -164,7 +164,7 @@ export function NotebookCopyDialog({ open, onOpenChange, source, notes, characte
           )}
         </div>
 
-        <DialogFooter>
+        <DialogFooter className="min-w-0">
           <Button type="button" variant="outline" onClick={() => onOpenChange(false)} disabled={copying}>
             {t.copyCancel}
           </Button>
