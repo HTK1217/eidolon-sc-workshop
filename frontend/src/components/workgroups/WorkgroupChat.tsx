@@ -311,87 +311,93 @@ function lineGroups(messages: WorkgroupMessage[]): LineGroup[] {
  */
 function LineGroup({ line, byId }: { line: LineGroup; byId: Map<string, Character> }) {
   const last = line.messages[line.messages.length - 1];
+  const character = byId.get(line.speaker);
   const time = (
     <time className="shrink-0 pb-0.5 text-meta text-muted-foreground tabular-nums">
       {clock(last.created_at)}
     </time>
   );
 
-  if (line.speaker === "user") {
-    return (
-      <Message align="end" className="mt-2">
-        <div className="flex min-w-0 flex-1 items-end justify-end gap-1.5">
-          {time}
-          <div className="flex flex-col items-end gap-1">
-            {line.messages.map((message, index) => (
-              <Bubble
-                key={message.id}
-                variant="producer"
-                align="end"
-                joinsPrevious={index > 0}
-                joinsNext={index < line.messages.length - 1}
-              >
-                <BubbleContent>
-                  <p className="whitespace-pre-wrap text-body">{message.text}</p>
-                </BubbleContent>
-              </Bubble>
-            ))}
-          </div>
-        </div>
-      </Message>
-    );
-  }
-
-  const character = byId.get(line.speaker);
+  // 和一对一的 Bubbled 一样，一条消息一个 Message：同一个人连着说的几句靠 joinsPrevious/
+  // joinsNext 的圆角连成一组，头像、名字只在组首，时刻只在组尾。这样气泡宽度按整行算，
+  // 不会因为外面多套一层窄的 flex 列而把「我知道了啦」挤成两三个字一行。
   return (
-    <Message align="start" className="mt-2">
-      <MarkedAvatar
-        name={character?.name ?? last.name}
-        src={character?.avatar_url ?? null}
-        size="bubble"
-      />
-      <MessageContent className="gap-1">
-        <MessageHeader className="px-1">
-          <span className="flex items-center gap-1.5">
-            <span
-              aria-hidden
-              style={character ? herVars(character.color) : undefined}
-              className={
-                character
-                  ? "size-1.5 shrink-0 rounded-full bg-her-mark"
-                  : "size-1.5 shrink-0 rounded-full bg-muted-foreground"
-              }
-            />
-            <span className="font-medium text-foreground">{last.name}</span>
-          </span>
-        </MessageHeader>
-        <div className="flex min-w-0 items-end gap-1.5">
-          <div className="flex flex-col gap-1">
-            {line.messages.map((message, index) => (
-              <Bubble
-                key={message.id}
-                variant="her"
-                align="start"
-                joinsPrevious={index > 0}
-                joinsNext={index < line.messages.length - 1}
-              >
-                <BubbleContent>
-                  <p className="whitespace-pre-wrap text-japanese-line">
-                    <Ja>{message.text}</Ja>
-                  </p>
-                  {message.zh && (
-                    <p className="whitespace-pre-wrap text-subtitle text-muted-foreground">
-                      {message.zh}
+    <>
+      {line.messages.map((message, index) => {
+        const first = index === 0;
+        const final = index === line.messages.length - 1;
+        if (line.speaker === "user") {
+          return (
+            <Message key={message.id} align="end" className={first ? "mt-2" : undefined}>
+              <div className="flex min-w-0 flex-1 items-end justify-end gap-1.5">
+                {final && time}
+                <Bubble
+                  variant="producer"
+                  align="end"
+                  joinsPrevious={!first}
+                  joinsNext={!final}
+                >
+                  <BubbleContent>
+                    <p className="whitespace-pre-wrap text-body">{message.text}</p>
+                  </BubbleContent>
+                </Bubble>
+              </div>
+            </Message>
+          );
+        }
+        return (
+          <Message key={message.id} align="start" className={first ? "mt-2" : undefined}>
+            {first ? (
+              <MarkedAvatar
+                name={character?.name ?? message.name}
+                src={character?.avatar_url ?? null}
+                size="bubble"
+              />
+            ) : (
+              <span aria-hidden className="w-bubble-avatar shrink-0" />
+            )}
+            <MessageContent className="gap-1">
+              {first && (
+                <MessageHeader className="px-1">
+                  <span className="flex items-center gap-1.5">
+                    <span
+                      aria-hidden
+                      style={character ? herVars(character.color) : undefined}
+                      className={
+                        character
+                          ? "size-1.5 shrink-0 rounded-full bg-her-mark"
+                          : "size-1.5 shrink-0 rounded-full bg-muted-foreground"
+                      }
+                    />
+                    <span className="font-medium text-foreground">{message.name}</span>
+                  </span>
+                </MessageHeader>
+              )}
+              <div className="flex min-w-0 items-end gap-1.5">
+                <Bubble
+                  variant="her"
+                  align="start"
+                  joinsPrevious={!first}
+                  joinsNext={!final}
+                >
+                  <BubbleContent>
+                    <p className="whitespace-pre-wrap text-japanese-line">
+                      <Ja>{message.text}</Ja>
                     </p>
-                  )}
-                </BubbleContent>
-              </Bubble>
-            ))}
-          </div>
-          {time}
-        </div>
-      </MessageContent>
-    </Message>
+                    {message.zh && (
+                      <p className="whitespace-pre-wrap text-subtitle text-muted-foreground">
+                        {message.zh}
+                      </p>
+                    )}
+                  </BubbleContent>
+                </Bubble>
+                {final && time}
+              </div>
+            </MessageContent>
+          </Message>
+        );
+      })}
+    </>
   );
 }
 
