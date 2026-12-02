@@ -1,0 +1,228 @@
+"""工作群的回合：你一句，1–2 位成员各回一次就停；自动对话到上限、收尾或没人接话就停；
+每位成员用自己的人设和笔记本，公告板共用。"""
+
+import sqlite3
+from datetime import UTC, datetime
+
+import httpx
+
+from tests.conftest import CharacterConfig, ClientFactory, MANO_SHEET, KOGANE_SHEET
+from tests.fakes import FakeJudge, FakeLLM, FakeServiceClients, system_of
+
+
+async def make_group(
+    client: httpx.AsyncClient, ids: list[str] | None = None, **settings
+) -> dict:
+    res = await client.post(
+        "/api/groups", json={"name": "工作群", "character_ids": ids or ["mano", "kogane"]}
+    )
+    assert res.status_code == 201, res.text
+    group = res.json()
+    if settings:
+        changed = await client.patch(f"/api/groups/{group['id']}", json=settings)
+        assert changed.status_code == 200, changed.text
+        group = changed.json()
+    return group
+
+
+def backend_of(client: httpx.AsyncClient):
+    return client._transport.app.state.backend  # pyright: ignore[reportAttributeAccessIssue]
+
+
+def said(group: dict, speaker: str | None = None) -> list[dict]:
+    return [
+        message for message in group["messages"]
+        if message["speaker"] != "user" and (speaker is None or message["speaker"] == speaker)
+    ]
+
+
+async def test_two_members_each_answer_once_then_stop(
+    make_client: ClientFactory,
+) -> None:
+    llm = FakeLLM(
+        ["<ja>ほわっ、録音だね。</ja><zh>ほわ，是录音呢。</zh>"],
+        ["<ja>録音は任せなっせ。</ja><zh>录音交给我吧。</zh>"],
+    )
+    client = make_client(llm)
+    group = await make_group(client)
+
+    answered = await client.post(
+        f"/api/groups/{group['id']}/messages", json={"text": "明天录音的事"}
+    )
+    assert answered.status_code == 200, answered.text
+    detail = answered.json()
+    assert len(detail["messages"]) == 3, "你一句 + 她们各一句"
+    assert [m["speaker"] for m in detail["messages"]].count("mano") == 1
+    assert [m["speaker"] for m in detail["messages"]].count("kogane") == 1
+
+    # 说完就停：不会自己再往下说。
+    again = await client.get(f"/api/groups/{group['id']}")
+    assert len(again.json()["messages"]) == 3
+    assert again.json()["auto_on"] is False
+
+
+async def test_a_third_member_is_left_out_when_not_relevant(
+    make_client: ClientFactory, characters: CharacterConfig
+) -> None:
+    characters.add("idol3", "偶像3", "# 人设\n你是偶像3。", color="#88ccff")
+    llm = FakeLLM(
+        ["<ja>録音、楽しみ。</ja><zh>录音，好期待。</zh>"],
+        ["<ja>うん、がんばる。</ja><zh>嗯，会加油的。</zh>"],
+    )
+    clients = FakeServiceClients(llm)
+    clients.judge.retrieval = {"mano": 0.9, "kogane": 0.8, "idol3": 0.1}
+    client = make_client(llm, retrieval_judge=FakeJudge(), clients=clients)
+    group = await make_group(client, ["mano", "kogane", "idol3"])
+
+    answered = await client.post(
+        f"/api/groups/{group['id']}/messages", json={"text": "明天录音的事"}
+    )
+    assert answered.status_code == 200, answered.text
+    speakers = [m["speaker"] for m in said(answered.json())]
+    assert len(speakers) == 2
+    assert "idol3" not in speakers, "相关度低的第三个人不说话"
+
+
+async def test_each_member_opens_her_own_notebook(
+    make_client: ClientFactory,
+) -> None:
+    llm = FakeLLM(
+        ["<ja>録音だね。</ja><zh>是录音呢。</zh>"],
+        ["<ja>なんなっせ。</ja><zh>怎么了？</zh>"],
+    )
+    client = make_client(llm)
+    group = await make_group(client)
+    saved = await client.put(
+        "/api/notebook",
+        json={"character_id": "mano", "topic": "录音", "body": "周六录音，别迟到。"},
+    )
+    assert saved.status_code == 200, saved.text
+
+    await client.post(f"/api/groups/{group['id']}/messages", json={"text": "录音的事"})
+
+    systems = [system_of(prompt) for prompt in llm.prompts]
+    mano = [text for text in systems if MANO_SHEET in text]
+    kogane = [text for text in systems if KOGANE_SHEET in text]
+    assert len(mano) == len(kogane) == 1
+    assert "周六录音，别迟到。" in mano[0]
+    assert "周六录音，别迟到。" not in kogane[0], "不能用另一位成员的笔记本"
+
+
+async def test_the_bulletin_board_is_shared(make_client: ClientFactory) -> None:
+    llm = FakeLLM(
+        ["<ja>知ってるよ。</ja><zh>我知道哦。</zh>"],
+        ["<ja>うん、聞いた。</ja><zh>嗯，听说了。</zh>"],
+    )
+    client = make_client(llm)
+    group = await make_group(client)
+    await client.put(
+        "/api/bulletin", json={"topic": "周六录音", "body": "所有人十点到。"}
+    )
+
+    await client.post(f"/api/groups/{group['id']}/messages", json={"text": "周六录音"})
+
+    systems = [system_of(prompt) for prompt in llm.prompts]
+    assert all("所有人十点到。" in text for text in systems), "公告板所有角色都看得到"
+
+
+async def test_a_cooling_member_stays_quiet(
+    make_client: ClientFactory, settings
+) -> None:
+    llm = FakeLLM(["<ja>うん。</ja><zh>嗯。</zh>"])
+    client = make_client(llm, retrieval_judge=FakeJudge())
+    group = await make_group(client)
+    account = (await client.get("/api/account")).json()
+    with sqlite3.connect(settings.database_path) as db:
+        db.execute(
+            "INSERT OR REPLACE INTO affinities (user_id, character_id, value, updated_at,"
+            " cooling) VALUES (?, 'mano', 0, ?, 1)",
+            (account["id"], datetime.now(UTC).isoformat()),
+        )
+
+    answered = await client.post(
+        f"/api/groups/{group['id']}/messages", json={"text": "在吗"}
+    )
+    assert answered.status_code == 200, answered.text
+    speakers = [m["speaker"] for m in said(answered.json())]
+    assert speakers == ["kogane"], "冷却中的成员不说话"
+
+
+async def test_automatic_talk_stops_at_its_line_limit(
+    make_client: ClientFactory,
+) -> None:
+    replies = [
+        ["<ja>そうだね。</ja><zh>是呢。</zh>"],
+        ["<ja>うんうん。</ja><zh>嗯嗯。</zh>"],
+        ["<ja>たしかに。</ja><zh>确实。</zh>"],
+        ["<ja>いいね。</ja><zh>不错呢。</zh>"],
+        ["<ja>そうしよう。</ja><zh>就这么办吧。</zh>"],
+    ]
+    llm = FakeLLM(*replies)
+    client = make_client(llm)
+    group = await make_group(client, interval_s=5, max_lines=5, auto_on=True)
+    backend = backend_of(client)
+
+    added = 0
+    for _ in range(10):
+        if await backend.groups.advance(group["id"]):
+            added += 1
+        else:
+            break
+
+    assert added == 5, "到了每话题上限就停"
+    detail = (await client.get(f"/api/groups/{group['id']}")).json()
+    assert detail["auto_on"] is False
+    assert len(said(detail)) == 5
+    assert detail["topic_lines"] == 5
+
+
+async def test_no_one_says_three_lines_in_a_row(make_client: ClientFactory) -> None:
+    llm = FakeLLM(*([["<ja>うん。</ja><zh>嗯。</zh>"]] * 6))
+    client = make_client(llm)
+    group = await make_group(client, interval_s=5, max_lines=6, auto_on=True)
+    backend = backend_of(client)
+    for _ in range(6):
+        if not await backend.groups.advance(group["id"]):
+            break
+
+    detail = (await client.get(f"/api/groups/{group['id']}")).json()
+    speakers = [m["speaker"] for m in said(detail)]
+    assert speakers == ["mano", "kogane", "mano", "kogane", "mano", "kogane"]
+
+
+async def test_the_judge_model_ends_a_topic_that_has_wound_down(
+    make_client: ClientFactory,
+) -> None:
+    llm = FakeLLM(*([["<ja>うん。</ja><zh>嗯。</zh>"]] * 20))
+    clients = FakeServiceClients(llm)
+    clients.judge.retrieval = {"mano": 0.9, "kogane": 0.9, "natural_ending": 0.9}
+    client = make_client(llm, retrieval_judge=FakeJudge(), clients=clients)
+    group = await make_group(client, interval_s=5, max_lines=20, auto_on=True)
+    backend = backend_of(client)
+
+    for _ in range(10):
+        if not await backend.groups.advance(group["id"]):
+            break
+
+    detail = (await client.get(f"/api/groups/{group['id']}")).json()
+    assert detail["auto_on"] is False
+    assert len(said(detail)) == 6, "第 6 句之后问一次判断模型，它说收尾就停"
+    assert any(kind == "check" for _, kind in clients.judge.asked)
+
+
+async def test_the_bar_rises_with_each_line(make_client: ClientFactory) -> None:
+    llm = FakeLLM(*([["<ja>うん。</ja><zh>嗯。</zh>"]] * 20))
+    clients = FakeServiceClients(llm)
+    # 相关度一直只有 0.5：越到后面越够不上门槛，自动对话自己停。
+    clients.judge.retrieval = {"mano": 0.5, "kogane": 0.5, "natural_ending": 0.0}
+    client = make_client(llm, retrieval_judge=FakeJudge(), clients=clients)
+    group = await make_group(client, interval_s=5, max_lines=20, auto_on=True)
+    backend = backend_of(client)
+
+    for _ in range(20):
+        if not await backend.groups.advance(group["id"]):
+            break
+
+    detail = (await client.get(f"/api/groups/{group['id']}")).json()
+    assert detail["auto_on"] is False
+    assert 0 < len(said(detail)) < 20, "没到硬上限，是门槛把它挡住的"

@@ -47,6 +47,7 @@ from eidolon.characters import Character, load_characters
 from eidolon.drink_catalog import check_bar_tastes, drinks_path, load_drink_catalog
 from eidolon.gift_catalog import Gift, check_liked_gifts, gifts_path, load_gift_catalog
 from eidolon.gifts import Gifts
+from eidolon.groups import Groups
 from eidolon.happenings import Happenings
 from eidolon.her_now import HerNow
 from eidolon.hot_words import hot_words
@@ -134,6 +135,8 @@ class Backend:
     """Every user's work notes, one notebook for each character."""
     bulletin: Bulletin
     """Every user's bulletin board, which all of their characters see."""
+    groups: Groups
+    """Every user's work groups, and their automatic talk."""
     job_templates: JobTemplates
     """The work templates each producer writes for themselves."""
     engine: ConversationEngine
@@ -225,6 +228,7 @@ class Backend:
             keep_tidy(self.usage.forget_old, self.activity.forget_old, self.moments.forget_old)
         )
         self._watching = asyncio.create_task(watch_the_loop(lambda: self.calls.in_progress))
+        self.groups.start()
         if self.corpus is not None:
             self._loading_stories = asyncio.create_task(self.corpus.load())
 
@@ -242,6 +246,7 @@ class Backend:
         for task in tasks:
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
+        await self.groups.aclose()
         for close in reversed(self._closers):
             result = close()
             if result is not None:
@@ -483,6 +488,9 @@ def build(
         lambda: config.history_turns, world, affinities, config.affinity_judge(), photos,
         happenings, notebook, bulletin,
     )
+    groups = Groups(
+        database, clock, characters, config, notebook, bulletin, affinities, world
+    )
     admissions = Admissions(
         usage, activity, own_keys, cooldown_until=affinities.cooldown_until
     )
@@ -527,6 +535,7 @@ def build(
         titles=titles,
         notebook=notebook,
         bulletin=bulletin,
+        groups=groups,
         job_templates=job_templates,
         engine=engine,
         usage=usage,
