@@ -46,7 +46,11 @@ export type WorkgroupDetail = WorkgroupSummary & {
   topic_no: number;
   /** How many lines of hers the current topic has. */
   topic_lines: number;
+  /** Whether her replies to the latest line are still being written. */
+  replying: boolean;
   next_auto_at: string | null;
+  /** Why the automatic talk stopped: max_lines, ended, no_one, no_members, or off by hand. */
+  auto_stop_reason: string | null;
   messages: WorkgroupMessage[];
 };
 

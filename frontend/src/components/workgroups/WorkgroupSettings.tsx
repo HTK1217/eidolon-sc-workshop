@@ -78,7 +78,8 @@ export function WorkgroupSettings({
     setMaxLines(String(group.max_lines));
     setFailed(null);
     setBusy(false);
-  }, [open, group]);
+    // 只在这一页打开、或换了群时重置；开着时页面每两秒重读一次，不能把正在改的输入冲掉。
+  }, [open, group.id]);
 
   const intervalValue = Number(intervalS);
   const maxValue = Number(maxLines);

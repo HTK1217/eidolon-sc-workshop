@@ -10,6 +10,7 @@ import { Bubble, BubbleContent } from "@/components/ui/bubble";
 import { Button } from "@/components/ui/button";
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty";
 import { Spinner } from "@/components/ui/spinner";
+import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { copy } from "@/i18n";
 import { formatTimestamp } from "@/lib/timestamp";
@@ -18,6 +19,7 @@ import {
   getWorkgroup,
   sayInWorkgroup,
   topicLineCount,
+  updateWorkgroup,
   workgroupsChanged,
   type WorkgroupDetail,
   type WorkgroupMessage,
@@ -31,7 +33,8 @@ import { WorkgroupSettings } from "./WorkgroupSettings";
 
 const t = copy.workgroups;
 
-/** 自动对话开着时读得快一些：后台每隔几秒添一句。 */
+/** 自动对话开着时读得快一些；她正在回这一句时读得更快，一句一句地出现。 */
+const POLL_REPLY_MS = 1_000;
 const POLL_AUTO_MS = 2_000;
 const POLL_IDLE_MS = 12_000;
 
@@ -54,6 +57,7 @@ export function WorkgroupChat({
   const [failed, setFailed] = useState(false);
   const [sendFailed, setSendFailed] = useState(false);
   const [sending, setSending] = useState(false);
+  const [autoBusy, setAutoBusy] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [draft, setDraft] = useState("");
   const bottom = useRef<HTMLDivElement | null>(null);
@@ -80,10 +84,15 @@ export function WorkgroupChat({
     load();
   }, [groupId, load]);
 
+  const pollMs = group?.replying
+    ? POLL_REPLY_MS
+    : group?.auto_on
+      ? POLL_AUTO_MS
+      : POLL_IDLE_MS;
   useEffect(() => {
-    const timer = window.setInterval(load, group?.auto_on ? POLL_AUTO_MS : POLL_IDLE_MS);
+    const timer = window.setInterval(load, pollMs);
     return () => window.clearInterval(timer);
-  }, [load, group?.auto_on]);
+  }, [load, pollMs]);
 
   const count = group?.messages.length ?? 0;
   const beenThere = useRef(false);
@@ -97,13 +106,15 @@ export function WorkgroupChat({
       block: "end",
     });
     beenThere.current = true;
+    // 多了一句，左边列表的最后一句也要跟上，不等它自己那 15 秒的轮询。
+    workgroupsChanged();
   }, [count]);
 
   const back = () => (onBack ? onBack() : router.push("/workgroups"));
 
   const send = useCallback(() => {
     const value = draft.trim();
-    if (!value || sending || !group) return;
+    if (!value || sending || group?.replying || !group) return;
     setSending(true);
     setSendFailed(false);
     void sayInWorkgroup(groupId, value).then(
@@ -120,6 +131,26 @@ export function WorkgroupChat({
     );
   }, [draft, group, groupId, sending]);
 
+  const toggleAuto = useCallback(
+    (on: boolean) => {
+      if (!group || autoBusy || group.replying) return;
+      setAutoBusy(true);
+      setSendFailed(false);
+      void updateWorkgroup(groupId, { auto_on: on }).then(
+        (state) => {
+          setGroup(state);
+          setAutoBusy(false);
+          workgroupsChanged();
+        },
+        () => {
+          setSendFailed(true);
+          setAutoBusy(false);
+        },
+      );
+    },
+    [autoBusy, group, groupId],
+  );
+
   const topicLines = group ? topicLineCount(group) : 0;
 
   return (
@@ -135,9 +166,18 @@ export function WorkgroupChat({
           <h1 className="truncate text-header-name">{group?.name ?? t.title}</h1>
           <p className="truncate text-meta text-muted-foreground">
             {group ? t.count(group.members.length) : ""}
-            {group?.auto_on ? ` · ${t.autoRunning(topicLines, group.max_lines)}` : ""}
           </p>
         </div>
+        <label className="flex shrink-0 items-center gap-1.5">
+          <span className="text-meta text-muted-foreground max-sm:sr-only">{t.auto}</span>
+          <Switch
+            checked={group?.auto_on ?? false}
+            onCheckedChange={toggleAuto}
+            disabled={!group || autoBusy || group.replying}
+            aria-label={t.auto}
+            size="sm"
+          />
+        </label>
         <Button
           variant="ghost"
           size="icon-lg"
@@ -153,6 +193,11 @@ export function WorkgroupChat({
         <div className="flex shrink-0 items-center gap-2 border-b bg-muted/40 px-4 py-1.5 text-meta text-muted-foreground">
           <span aria-hidden className="size-1.5 rounded-full bg-foreground" />
           {t.autoRunning(topicLines, group.max_lines)}
+        </div>
+      )}
+      {group && !group.auto_on && t.autoStoppedWhy[group.auto_stop_reason ?? ""] && (
+        <div className="flex shrink-0 items-center gap-2 border-b bg-muted/40 px-4 py-1.5 text-meta text-muted-foreground">
+          {t.autoStopped(t.autoStoppedWhy[group.auto_stop_reason ?? ""])}
         </div>
       )}
 
@@ -200,21 +245,21 @@ export function WorkgroupChat({
             }}
             placeholder={t.placeholder}
             aria-label={t.placeholder}
-            disabled={!group || sending}
+            disabled={!group || sending || group.replying}
             rows={1}
             className="max-h-32 min-h-9 flex-1 resize-none"
           />
           <Button
             onClick={send}
-            disabled={!group || sending || !draft.trim()}
+            disabled={!group || sending || group.replying || !draft.trim()}
             aria-label={t.send}
           >
             <SendIcon aria-hidden />
           </Button>
         </div>
-        {sending && (
+        {(sending || group?.replying) && (
           <p className="mx-auto mt-1 w-full max-w-3xl text-meta text-muted-foreground">
-            {t.sending}
+            {sending ? t.sending : t.replying}
           </p>
         )}
       </div>

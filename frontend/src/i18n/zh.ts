@@ -82,9 +82,20 @@ export const zh = {
     back: "返回工作群",
     placeholder: "在群里说点什么",
     send: "发送",
-    sending: "她们正在回复…",
+    /** 用户的话还在发给后端。 */
+    sending: "正在发出…",
+    /** 她的话在后台一句一句写，写一句页面上就多一句。 */
+    replying: "她们正在回复…",
     autoRunning: (n: number, most: number) => `自动对话中 · 本话题 ${n}/${most} 句`,
     autoNext: (seconds: number) => `${seconds} 秒后下一句`,
+    /** 自动对话停下时，页首下面一行说明原因；自己手动关掉时不写。 */
+    autoStopped: (why: string) => `自动对话已停 · ${why}`,
+    autoStoppedWhy: {
+      max_lines: "本话题说满了",
+      ended: "判断模型觉得该收尾了",
+      no_one: "没有人还想接话",
+      no_members: "没有能说话的成员",
+    } as Record<string, string>,
     emptyTitle: (name: string) => `${name}还没有人说话`,
     emptyDescription: "说点什么，或者打开「自动对话」让她们先聊。",
     loadFailed: "工作群没能载入",
