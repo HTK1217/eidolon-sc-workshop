@@ -17,7 +17,7 @@ export function SettingsPane({
 }: {
   category: SettingsCategory;
   end?: ReactNode;
-  /** `wide` 给记忆这类要用整行选人的页面；默认还是 640px 的一栏。 */
+  /** `wide` 给记忆这类要和玩法页同宽的角色选人条；默认还是 640px 的一栏。 */
   width?: "column" | "wide" | "full";
   children: ReactNode;
 }) {

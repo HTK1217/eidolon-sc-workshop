@@ -7,7 +7,7 @@ type PageShellProps = {
   header?: ReactNode;
   /** 页脚内容（例如 LegalFooter），固定在底部，上沿一条细线。 */
   footer?: ReactNode;
-  /** `column`：页首、内容、页脚都收在 640px 的一栏里居中，表单、设置和文字页用它（默认）。`wide`：收在 1024px 的一栏里，给需要更宽的角色选人条等；`full`：铺满。 */
+  /** `column`：页首、内容、页脚都收在 640px 的一栏里居中，表单、设置和文字页用它（默认）。`wide`：收在 768px 的一栏里，和玩法页同宽，给记忆页的角色选人条等；`full`：铺满。 */
   width?: "column" | "wide" | "full";
   /** 内容区自己滚动（默认）；内容自带滚动时（例如对话页）关掉。 */
   isScrollable?: boolean;
@@ -30,7 +30,7 @@ export function PageShell({
 }: PageShellProps) {
   const column = width !== "full" && cn(
     "mx-auto w-full px-4",
-    width === "column" ? "max-w-160" : "max-w-5xl",
+    width === "column" ? "max-w-160" : "max-w-3xl",
   );
   return (
     <div className={cn("flex flex-col bg-background text-foreground", isInShell ? "h-full" : "h-dvh")}>

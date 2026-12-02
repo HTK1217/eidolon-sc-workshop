@@ -296,7 +296,6 @@ export function MemoriesSettings() {
             characters={characters}
             who={selectedId ?? ""}
             onSelect={setSelected}
-            rows={3}
             label={t.characterPicker}
           />
         )}
