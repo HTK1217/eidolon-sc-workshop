@@ -1,7 +1,8 @@
 "use client";
 
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
+import { CharacterTabs } from "@/components/app/CharacterTabs";
 import { FailureNotice } from "@/components/app/FailureNotice";
 import { PROSE_WIDTH } from "@/components/app/SettingsSection";
 import { useDirectory } from "@/components/conversations/ConversationDirectory";
@@ -21,8 +22,6 @@ import {
 } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty";
-import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Spinner } from "@/components/ui/spinner";
 import { copy } from "@/i18n";
 import {
@@ -57,7 +56,6 @@ export function NotebookSettings() {
   const [deleting, setDeleting] = useState(false);
   const [copyOpen, setCopyOpen] = useState(false);
   const editorRef = useRef<HTMLDivElement>(null);
-  const id = useId();
 
   const activeId = useMemo(() => {
     if (!characters || characters.length === 0) return null;
@@ -178,27 +176,15 @@ export function NotebookSettings() {
       <div className="flex flex-1 flex-col gap-4">
         <p className={cn(PROSE_WIDTH, "text-body text-muted-foreground")}>{t.intro}</p>
 
-        <FieldGroup>
-          <Field>
-            <FieldLabel htmlFor={`${id}-character`}>{t.character}</FieldLabel>
-            <Select
-              items={characters.map((character) => ({ value: character.id, label: character.name }))}
-              value={activeId ?? ""}
-              onValueChange={(value) => value && setChosenId(value)}
-            >
-              <SelectTrigger id={`${id}-character`} className="w-full">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                {characters.map((character) => (
-                  <SelectItem key={character.id} value={character.id}>
-                    {character.name}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </Field>
-        </FieldGroup>
+        <div className="flex flex-col gap-2">
+          <p className="text-sm font-medium">{t.character}</p>
+          <CharacterTabs
+            characters={characters}
+            who={active.id}
+            onSelect={(id) => setChosenId(id)}
+            label={t.character}
+          />
+        </div>
 
         {failure && <FailureNotice failure={failure} />}
         {notice && (

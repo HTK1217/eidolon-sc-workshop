@@ -2,6 +2,7 @@
 
 import { type CSSProperties, Fragment, type ReactNode, useEffect, useState } from "react";
 
+import { CharacterTabs } from "@/components/app/CharacterTabs";
 import { MarkedAvatar } from "@/components/app/MarkedAvatar";
 import { FailureNotice } from "@/components/app/FailureNotice";
 import { WorkTemplateDialog } from "@/components/play/WorkTemplateDialog";
@@ -467,45 +468,6 @@ function WeekHeading({ range, nav }: { range: string; nav: WeekNav }) {
 function dateText(date: string): string {
   const { month, day } = partsOf(date);
   return copy.play.calendar.date(month, day);
-}
-
-/** 周视图上方的一排角色：选中谁就看谁自己的 21 格和她的待排；手机上一排横滑。 */
-function CharacterTabs({
-  characters,
-  who,
-  onSelect,
-}: {
-  characters: readonly Character[];
-  who: string;
-  onSelect: (characterId: string) => void;
-}) {
-  return (
-    <div
-      role="tablist"
-      aria-label={t.characterPicker}
-      className="flex flex-wrap gap-1 pb-1 max-md:flex-nowrap max-md:overflow-x-auto"
-    >
-      {characters.map((character) => {
-        const selected = character.id === who;
-        return (
-          <button
-            key={character.id}
-            type="button"
-            role="tab"
-            aria-selected={selected}
-            onClick={() => onSelect(character.id)}
-            className={cn(
-              "flex shrink-0 items-center gap-1 rounded-xl px-2 py-1 outline-none focus-visible:ring-3 focus-visible:ring-ring/50",
-              selected ? "bg-muted" : "hover:bg-muted/60",
-            )}
-          >
-            <MarkedAvatar name={character.name} src={character.avatar_url} size="sm" />
-            <span className="text-subtitle">{shortName(character)}</span>
-          </button>
-        );
-      })}
-    </div>
-  );
 }
 
 /**
