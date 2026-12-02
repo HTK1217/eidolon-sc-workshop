@@ -46,6 +46,8 @@ export function isInShell(href: string): boolean {
   return (
     path === "/conversations" ||
     conversationOf(path) !== null ||
+    path === WORKGROUPS ||
+    path.startsWith(`${WORKGROUPS}/`) ||
     path === MOMENTS ||
     isPlay(path) ||
     path === "/settings" ||
@@ -80,9 +82,11 @@ export function departure(href: string, callee: string | null): Departure {
 
 /** The moments (GLOSSARY.md「朋友圈」): a first level of its own, with no second. */
 const MOMENTS = "/moments";
+/** The work groups: a first level of its own, its group pages below it. */
+const WORKGROUPS = "/workgroups";
 
 /** The items of the rail and the dock, top to bottom (left to right on the dock). */
-export const NAV_ITEMS = ["conversations", "moments", "play", "settings"] as const;
+export const NAV_ITEMS = ["conversations", "workgroups", "moments", "play", "settings"] as const;
 export type NavItem = (typeof NAV_ITEMS)[number];
 
 /** The items drawn for a user: the moments only where the account has them (`Account.moments`; null
@@ -95,6 +99,7 @@ export function navItems(moments: boolean | null | undefined): NavItem[] {
  * are its second. */
 export const FIRST_LEVEL: Record<NavItem, string> = {
   conversations: "/conversations",
+  workgroups: WORKGROUPS,
   moments: MOMENTS,
   play: PLAY_ROOT,
   settings: "/settings",
@@ -106,6 +111,7 @@ export function currentNavItem(href: string): NavItem | null {
   if (!isInShell(href)) return null;
   if (isPlay(path)) return "play";
   if (path === MOMENTS) return "moments";
+  if (path === WORKGROUPS || path.startsWith(`${WORKGROUPS}/`)) return "workgroups";
   return path === "/settings" || path.startsWith("/settings/") ? "settings" : "conversations";
 }
 
@@ -126,6 +132,7 @@ export function navDots(
 ): Record<NavItem, boolean> {
   return {
     conversations,
+    workgroups: false,
     moments: moments && current !== "moments",
     play: rewards && current !== "play",
     settings: false,

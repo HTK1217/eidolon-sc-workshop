@@ -1,0 +1,100 @@
+"""工作群的 HTTP 接口：群列表、建群、群详情、改设置、用户发言、解散。"""
+
+from fastapi import FastAPI, HTTPException
+from pydantic import BaseModel, Field
+
+from eidolon.assembly import Backend
+from eidolon.groups import GroupBusy, GroupError
+from eidolon.sessions import UserId
+
+
+class NewGroup(BaseModel):
+    """A group to start: what to call it and who is in it, by character id."""
+
+    name: str = "群聊"
+    character_ids: list[str] = Field(default_factory=list)
+
+
+class GroupUpdate(BaseModel):
+    """What to change about a group; only what is given is changed."""
+
+    name: str | None = None
+    character_ids: list[str] | None = None
+    auto_on: bool | None = None
+    interval_s: int | None = None
+    max_lines: int | None = None
+
+
+class SayInput(BaseModel):
+    """What the user says in the group."""
+
+    text: str
+
+
+def add_group_routes(app: FastAPI, backend: Backend) -> None:
+    groups = backend.groups
+
+    async def shown(user_id: str, group_id: str) -> dict:
+        group = await groups.read(user_id, group_id)
+        if group is None:
+            raise HTTPException(404, "工作群不存在")
+        return group
+
+    @app.get("/api/groups")
+    async def list_groups(user_id: UserId) -> list[dict]:
+        """The user's work groups, the latest spoken in first, each with its members and
+        the latest line."""
+        return await groups.list_for(user_id)
+
+    @app.post("/api/groups", status_code=201)
+    async def create_group(body: NewGroup, user_id: UserId) -> dict:
+        """Start a work group with 2–10 characters."""
+        try:
+            group_id = await groups.create(user_id, body.name, body.character_ids)
+        except GroupError as e:
+            raise HTTPException(400, str(e)) from None
+        return await shown(user_id, group_id)
+
+    @app.get("/api/groups/{group_id}")
+    async def read_group(group_id: str, user_id: UserId) -> dict:
+        """One group: its members, its settings and its whole history."""
+        return await shown(user_id, group_id)
+
+    @app.patch("/api/groups/{group_id}")
+    async def update_group(group_id: str, body: GroupUpdate, user_id: UserId) -> dict:
+        """Change the name, the members, the automatic talk or its numbers."""
+        given = body.model_dump(exclude_unset=True)
+        try:
+            kept = await groups.update(
+                user_id,
+                group_id,
+                name=given.get("name"),
+                character_ids=given.get("character_ids"),
+                auto_on=given.get("auto_on"),
+                interval_s=given.get("interval_s"),
+                max_lines=given.get("max_lines"),
+            )
+        except GroupError as e:
+            raise HTTPException(400, str(e)) from None
+        if not kept:
+            raise HTTPException(404, "工作群不存在")
+        return await shown(user_id, group_id)
+
+    @app.delete("/api/groups/{group_id}", status_code=204)
+    async def dissolve_group(group_id: str, user_id: UserId) -> None:
+        """Dissolve the group and delete everything in it, for good."""
+        if not await groups.delete(user_id, group_id):
+            raise HTTPException(404, "工作群不存在")
+
+    @app.post("/api/groups/{group_id}/messages")
+    async def say(group_id: str, body: SayInput, user_id: UserId) -> dict:
+        """The user says a line; one or two members answer it once each, then it stops."""
+        try:
+            group = await groups.say(user_id, group_id, body.text)
+        except GroupBusy as e:
+            raise HTTPException(409, str(e)) from None
+        except GroupError as e:
+            raise HTTPException(400, str(e)) from None
+        if group is None:
+            raise HTTPException(404, "工作群不存在")
+        return group

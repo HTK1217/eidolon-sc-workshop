@@ -72,6 +72,7 @@ from eidolon.cycles_api import add_cycle_routes
 from eidolon.letters_api import add_letter_routes
 from eidolon.moments_api import add_moment_routes
 from eidolon.gifts_api import add_gift_routes
+from eidolon.groups_api import add_group_routes
 from eidolon.bulletin_api import add_bulletin_routes
 from eidolon.notebook_api import add_notebook_routes
 from eidolon.job_templates_api import add_job_template_routes
@@ -456,6 +457,7 @@ def create_app(backend: Backend) -> FastAPI:
     add_gift_routes(app, backend)
     add_notebook_routes(app, backend)
     add_bulletin_routes(app, backend)
+    add_group_routes(app, backend)
     add_job_template_routes(app, backend)
     add_calendar_routes(app)
     add_schedule_routes(app, backend)

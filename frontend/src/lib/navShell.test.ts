@@ -19,6 +19,8 @@ describe("在不在导航外壳里", () => {
     "/conversations",
     "/conversation/mano",
     "/conversation/mano?x=1",
+    "/workgroups",
+    "/workgroups/g1",
     "/moments",
     "/settings",
     "/settings?tab=own-keys",
@@ -42,6 +44,8 @@ describe("在不在导航外壳里", () => {
     "/consent",
     "/conversation",
     "/conversations-old",
+    "/workgroupsx",
+    "/workgroups-old",
     "/settingsx",
     "/moments/1",
     "/momentsx",
@@ -81,6 +85,8 @@ describe("外壳顶上的通话条", () => {
     expect(showsShellCallBar("/settings?tab=call", "mano")).toBe(true);
     expect(showsShellCallBar("/conversations", "mano")).toBe(true);
     expect(showsShellCallBar("/conversation/hiori", "mano")).toBe(true);
+    expect(showsShellCallBar("/workgroups", "mano")).toBe(true);
+    expect(showsShellCallBar("/workgroups/g1", "mano")).toBe(true);
     expect(showsShellCallBar("/moments", "mano")).toBe(true);
   });
 
@@ -107,6 +113,7 @@ describe("去某个网址时通话怎么样", () => {
     expect(departure("/play", "mano")).toBe("keep");
     expect(departure("/play/gifts?to=hiori", "mano")).toBe("keep");
     expect(departure("/play/achievements", "mano")).toBe("keep");
+    expect(departure("/workgroups/g1", "mano")).toBe("keep");
     expect(departure("/moments", "mano")).toBe("keep");
   });
 
@@ -127,6 +134,8 @@ describe("去某个网址时通话怎么样", () => {
 describe("导航栏和 dock 的当前项", () => {
   it.each([
     ["/conversation/mano", "conversations"],
+    ["/workgroups", "workgroups"],
+    ["/workgroups/g1", "workgroups"],
     ["/moments", "moments"],
     ["/settings", "settings"],
     ["/settings/own-keys", "settings"],
@@ -143,13 +152,17 @@ describe("导航栏和 dock 的当前项", () => {
 });
 
 describe("导航栏和 dock 上有哪几项", () => {
-  it("朋友圈开着时四项：对话、朋友圈、玩法、设置", () => {
-    expect(navItems(true)).toEqual(["conversations", "moments", "play", "settings"]);
+  it("朋友圈开着时五项：对话、工作群、朋友圈、玩法、设置", () => {
+    expect(navItems(true)).toEqual([
+      "conversations", "workgroups", "moments", "play", "settings",
+    ]);
   });
 
   it("账号里朋友圈为空（部署者关着）、用户关了或账号还没读到时没有「朋友圈」", () => {
     for (const moments of [null, false, undefined])
-      expect(navItems(moments), String(moments)).toEqual(["conversations", "play", "settings"]);
+      expect(navItems(moments), String(moments)).toEqual([
+        "conversations", "workgroups", "play", "settings",
+      ]);
   });
 
   it("「朋友圈」去 /moments", () => {
@@ -183,9 +196,12 @@ describe("导航栏、dock 上的点", () => {
   const both = { conversations: true, rewards: true, moments: false };
 
   it("「对话」有没看过的搭话、「玩法」有新到的抽奖次数时各亮各的", () => {
-    expect(navDots("settings", both)).toEqual({ conversations: true, moments: false, play: true, settings: false });
+    expect(navDots("settings", both)).toEqual({
+      conversations: true, workgroups: false, moments: false, play: true, settings: false,
+    });
     expect(navDots("settings", { conversations: false, rewards: true, moments: false })).toEqual({
       conversations: false,
+      workgroups: false,
       moments: false,
       play: true,
       settings: false,
@@ -194,7 +210,9 @@ describe("导航栏、dock 上的点", () => {
   });
 
   it("当前项是「玩法」时「玩法」不亮，别的照旧", () => {
-    expect(navDots("play", both)).toEqual({ conversations: true, moments: false, play: false, settings: false });
+    expect(navDots("play", both)).toEqual({
+      conversations: true, workgroups: false, moments: false, play: false, settings: false,
+    });
   });
 
   it("在外壳外面（没有当前项）时照常", () => {
@@ -204,6 +222,7 @@ describe("导航栏、dock 上的点", () => {
   it("有新的动态或她的回复时「朋友圈」上有点，别的照旧", () => {
     expect(navDots("conversations", { conversations: false, rewards: false, moments: true })).toEqual({
       conversations: false,
+      workgroups: false,
       moments: true,
       play: false,
       settings: false,
@@ -213,6 +232,7 @@ describe("导航栏、dock 上的点", () => {
   it("在朋友圈页上「朋友圈」不亮，别的照旧", () => {
     expect(navDots("moments", { ...both, moments: true })).toEqual({
       conversations: true,
+      workgroups: false,
       moments: false,
       play: true,
       settings: false,
@@ -224,10 +244,12 @@ describe("点导航栏、dock 里的一项去哪", () => {
   it("点别的项，去那一项的第一级", () => {
     expect(navDestination("settings", "/conversation/mano")).toBe("/settings");
     expect(navDestination("play", "/settings/call")).toBe("/play");
+    expect(navDestination("workgroups", "/conversations")).toBe("/workgroups");
   });
 
   it("在二级页面上（她的对话页、玩法的子页、设置的一类）再点当前那一项，回到这一项的第一级", () => {
     expect(navDestination("conversations", "/conversation/mano")).toBe("/conversations");
+    expect(navDestination("workgroups", "/workgroups/g1")).toBe("/workgroups");
     expect(navDestination("play", "/play/gifts")).toBe("/play");
     expect(navDestination("play", "/play/achievements?x=1")).toBe("/play");
     expect(navDestination("settings", "/settings/call")).toBe("/settings");
@@ -235,6 +257,7 @@ describe("点导航栏、dock 里的一项去哪", () => {
 
   it("已经在第一级时再点当前那一项，不动", () => {
     expect(navDestination("conversations", "/conversations")).toBeNull();
+    expect(navDestination("workgroups", "/workgroups")).toBeNull();
     expect(navDestination("play", "/play")).toBeNull();
   });
 });

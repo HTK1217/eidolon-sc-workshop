@@ -60,6 +60,7 @@ from eidolon.activity import (
     judge_origin,
     llm_origin,
     metered_llm,
+    timed,
 )
 from eidolon.characters import Character
 from eidolon.clock import Clock
@@ -1470,6 +1471,14 @@ class LiveConfig:
             return None
         return LiveAffinityJudge(self, self._judge, self._activity)
 
+    def judge_asker(self) -> "LiveJudge | None":
+        """The judge model asked its own typed questions, as the group chats ask whether
+        anyone wants to answer and whether a topic has wound down; each question recorded
+        as a service call. None without a judge model."""
+        if self._judge is None:
+            return None
+        return LiveJudge(self._judge, self._activity)
+
     async def start(self) -> None:
         """Try every override as the server starts: one that fails falls back to `.env`,
         with a warning. Logs those in effect."""
@@ -1871,6 +1880,30 @@ class LiveRetrievalJudge:
                 judge_origin(lease.settings),
             )
             return await judge.judge(character, history, text, affinity, photo, days)
+        finally:
+            lease.release()
+
+
+class LiveJudge:
+    """The judge model asked questions of its own: at each question, the one in effect then,
+    held while it answers, recorded as the model it is."""
+
+    def __init__(
+        self,
+        judge: Swappable[JudgeModel, JudgeSettings],
+        activity: ActivityLog,
+    ) -> None:
+        self._judge = judge
+        self._activity = activity
+
+    async def ask(self, state: dict[str, Any], questions: dict[str, dict]) -> dict[str, Any]:
+        lease = self._judge.lease()
+        try:
+            return await timed(
+                self._activity,
+                judge_origin(lease.settings),
+                lease.client.ask(state, questions),
+            )
         finally:
             lease.release()
 

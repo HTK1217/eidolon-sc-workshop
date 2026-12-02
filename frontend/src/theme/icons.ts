@@ -86,6 +86,7 @@ export {
   MessageCircle as ConversationsIcon,
   Settings as SettingsIcon,
   Shapes as PlayIcon,
+  UsersRound as WorkgroupsIcon,
 } from "lucide-react";
 export { Gift as GiftIcon } from "lucide-react";
 
