@@ -277,7 +277,11 @@ class _Scenario:
             # Told that day where the producer is, as the prompt dates it.
             told = datetime.combine(m["on"], datetime.min.time(), ZoneInfo(self.timezone))
             memories.append(Memory(
-                i, "eval", self.character.id, self.character.name, text, told.isoformat()
+                id=i, user_id="eval", owner_character_id=self.character.id,
+                owner_character_name=self.character.name,
+                source_character_id=self.character.id,
+                source_character_name=self.character.name,
+                text=text, created_at=told.isoformat(),
             ))
         return (
             posting_memories_prompt(memories, self.character, self.timezone) if memories else None

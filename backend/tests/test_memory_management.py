@@ -108,6 +108,7 @@ async def test_clearing_one_characters_book_leaves_the_others(
     client = memory_client(make_client, FakeLLM(REPLY, REPLY), CAT, TRIP)
     await turn(client, await start_conversation(client, "mano"), "我家的猫叫小白哦")
     await turn(client, await start_conversation(client, "kogane"), "下周六我要去北海道出差")
+    assert len(await memories(client)) == 2  # both written down before clearing
 
     res = await client.delete(
         "/api/memories", params={"owner_character_id": "mano"}
