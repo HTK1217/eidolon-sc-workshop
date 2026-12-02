@@ -82,6 +82,8 @@ export type WorkgroupMemory = {
   id: number;
   character_id: string;
   character_name: string | null;
+  /** `producer` for something about the user, or a member id for something she said. */
+  about: string;
   text: string;
   created_at: string;
   superseded: boolean;

@@ -114,6 +114,7 @@ from eidolon.her_now import HerNow
 from eidolon.housekeeping import in_batches
 from eidolon.live_config import LiveConfig
 from eidolon.llm import ChatMessage, Streamed
+from eidolon.group_memory import GroupMemories
 from eidolon.memory import Memories, last_turn_query
 from eidolon.moment_draws import (
     CHANCES,
@@ -483,6 +484,7 @@ class Moments:
         photos: Photos,
         world: World | None = None,
         places: Sequence[Place] = (),
+        group_memories: GroupMemories | None = None,
     ) -> None:
         self._db = db
         self._characters = characters
@@ -490,6 +492,7 @@ class Moments:
         self._affinities = affinities
         self._activity = activity
         self._memory = memory
+        self._group_memories = group_memories
         self._her_now = her_now
         self._clock = clock
         self._random = random
@@ -979,6 +982,13 @@ class Moments:
             )
             if before.conversation is not None else None
         )
+        if self._group_memories is not None:
+            memories = _with_group(
+                memories,
+                await self._group_memories.for_character(
+                    due.user_id, due.character_id, before.comment
+                ),
+            )
         likes, comments = await self._db.read(
             _circle_shown, before.moment_id, now.astimezone(UTC).isoformat()
         )
@@ -1036,6 +1046,13 @@ class Moments:
             )
             if before.conversation is not None else None
         )
+        if self._group_memories is not None:
+            memories = _with_group(
+                memories,
+                await self._group_memories.for_character(
+                    plan.user_id, plan.character_id, last_turn_query(before.messages) or ""
+                ),
+            )
         kinds = {kind for each in jobs for kind in each.places or ()}
         places = (
             draw_places(
@@ -1325,6 +1342,12 @@ def _add_comment(
 
 def _delete_comment(db: sqlite3.Connection, moment_id: int) -> None:
     db.execute("DELETE FROM moment_comments WHERE moment_id = ?", (moment_id,))
+
+
+def _with_group(memories: str | None, group: str | None) -> str | None:
+    """Her one-to-one memories and what she remembers from her work groups, once each."""
+    parts = [part for part in (memories, group) if part]
+    return "\n\n".join(parts) if parts else None
 
 
 def _circle_shown(

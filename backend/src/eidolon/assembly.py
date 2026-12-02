@@ -487,12 +487,12 @@ def build(
         RecentMoments(database, clock, lambda: config.moments.enabled),
         HerWeather(weathers, config.qweather),
     )
+    group_memories = GroupMemories(database, clock, characters, config)
     engine = ConversationEngine(
         database, store, characters, gift_catalog, memories, titles, clock, her_now, retrieval,
         lambda: config.history_turns, world, affinities, config.affinity_judge(), photos,
-        happenings, notebook, bulletin,
+        happenings, notebook, bulletin, group_memories,
     )
-    group_memories = GroupMemories(database, clock, characters, config)
     groups = Groups(
         database, clock, characters, config, notebook, bulletin, affinities, world,
         group_memories=group_memories,
@@ -528,6 +528,7 @@ def build(
     moments = Moments(
         database, characters, config, affinities, activity, memories, her_now, clock,
         random or secure_random, weathers, schedules, photos, world, places,
+        group_memories=group_memories,
     )
     config.on_change(gifts.notice)
     return Backend(

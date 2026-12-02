@@ -141,6 +141,8 @@ export function WorkgroupMemoryDialog({
                       <p className="mt-1 flex flex-wrap items-center gap-2 text-meta text-muted-foreground">
                         <span>{memory.character_name ?? t.memoryUnknownOwner}</span>
                         <span aria-hidden>·</span>
+                        <span>{memory.about === "producer" ? t.memoryAboutProducer : t.memoryAboutMember}</span>
+                        <span aria-hidden>·</span>
                         <span className="tabular-nums">
                           {formatTimestamp(memory.created_at, {
                             format: "date_time",

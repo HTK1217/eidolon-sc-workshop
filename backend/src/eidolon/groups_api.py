@@ -152,6 +152,7 @@ def add_group_routes(app: FastAPI, backend: Backend) -> None:
                     "id": memory.id,
                     "character_id": memory.character_id,
                     "character_name": memory.character_name,
+                    "about": memory.about,
                     "text": memory.text,
                     "created_at": memory.created_at,
                     "superseded": memory.superseded_by is not None,
