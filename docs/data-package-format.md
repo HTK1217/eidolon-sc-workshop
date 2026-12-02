@@ -2,7 +2,7 @@
 
 数据包（`GLOSSARY.md`「数据包」）是用户在设置的「数据包」里导出的一个 zip：他自己的数据，带到这个部署或别的部署导入，接着用。它不是备份，也没有加密，是用户自己保管的明文。这份说明给别的部署者和以后的版本看：每个键的意思和版本规则。为什么好感度和礼物不在里面，见 ADR-0025。
 
-现在的格式是**第 5 版**。第 2 版在对话里加了她的搭话（`reach_outs`），第 3 版在对话事件里加了「她不太舒服了」（`unwell`），又加了一类「周期记录」（`cycles`），第 4 版在制作人档案里加了所在城市（`city`），第 5 版加了一类「信」（`letters`），别的和第 1 版一样。
+现在的格式是**第 6 版**。第 2 版在对话里加了她的搭话（`reach_outs`），第 3 版在对话事件里加了「她不太舒服了」（`unwell`），又加了一类「周期记录」（`cycles`），第 4 版在制作人档案里加了所在城市（`city`），第 5 版加了一类「信」（`letters`），第 6 版在记忆里加了归属和传话信息（`owner_character_id`、`learned_via`、`heard_from_character_id`、`relay_depth`），别的和第 1 版一样。
 
 ## zip 里有什么
 
@@ -18,7 +18,7 @@
 
 ```json
 {
-  "format": 5,
+  "format": 6,
   "exported_at": "2026-10-19T08:00:00.000000+00:00",
   "categories": ["conversations", "photos", "memories", "profile", "cycles", "letters"],
   "counts": { "conversations": 12, "photos": 3, "memories": 40, "profile": 1, "cycles": 9, "letters": 2 }
@@ -169,34 +169,50 @@
   "memories": [
     {
       "id": 41,
+      "owner_character_id": "mano",
+      "owner_character_name": "櫻木真乃",
       "source_character_id": "mano",
       "source_character_name": "櫻木真乃",
       "conversation": null,
       "text": "制作人住在大阪",
       "created_at": "2026-09-25T12:00:00.000000+00:00",
-      "superseded_by": 42
+      "superseded_by": 42,
+      "learned_via": "told",
+      "heard_from_character_id": null,
+      "heard_from_character_name": null,
+      "relay_depth": 0
     },
     {
       "id": 42,
-      "source_character_id": "kogane",
-      "source_character_name": "月岡恋鐘",
+      "owner_character_id": "kogane",
+      "owner_character_name": "月岡恋鐘",
+      "source_character_id": "mano",
+      "source_character_name": "櫻木真乃",
       "conversation": null,
       "text": "制作人从大阪搬到了东京",
       "created_at": "2026-09-26T12:00:00.000000+00:00",
-      "superseded_by": null
+      "superseded_by": null,
+      "learned_via": "relay",
+      "heard_from_character_id": "mano",
+      "heard_from_character_name": "櫻木真乃",
+      "relay_depth": 1
     }
   ]
 }
 ```
 
 - `id`：包内 ID，整数或字符串，只在这个包里当键用（导出时是它原来的 id）；包里不能重复。
-- `source_character_id`、`source_character_name`：来源角色，记忆是告诉谁的。名字只给人看，导入时不用；导出的部署上已经没有她时是 `null`。
+- `owner_character_id`、`owner_character_name`：记住这条记忆的角色；名字只给人看，导入时不用。第 6 版起才有；更老的包里没有，导入时主人就是 `source_character_id`。
+- `source_character_id`、`source_character_name`：最初听制作人说这件事的角色；名字只给人看，导入时不用；导出的部署上已经没有她时是 `null`。
+- `learned_via`：`"told"` 亲口听制作人说的，`"relay"` 听别人说的。第 6 版起才有，老包没有时按 `"told"`。
+- `heard_from_character_id`、`heard_from_character_name`：听说的记忆是从谁那里听来的（C 听 B 说就记 B）；亲口听说的没有。更老的包没有时是 `null`。
+- `relay_depth`：0 亲口，1 听一手，2 听二手；更老的包没有时是 0。传话最多到 2，最多三位持有人。
 - `conversation`：在包里哪段对话里说的（包内对话 ID），必须引用得上 `conversations` 里的一段；`null` 是不知道或不在包里（导出时没带对话就一律是 `null`）。导入时对应到这里的那段，那段被跳过或没导入对话时存成空。
 - `text`：记忆的原文，1 到 200 个字。
 - `created_at`：记下的时间。
-- `superseded_by`：取代它的那条记忆的包内 ID，必须是包里的另一条；`null` 是它还作数（ADR-0014）。
+- `superseded_by`：同一位主人那本里取代它的那条记忆的包内 ID，必须是包里的另一条；`null` 是它还作数（ADR-0014）。跨主人的取代导入时忽略。
 
-导入时按原文去重：这位用户已经有同样原文的记忆，就不新加，包里指向它的取代关系对应到已有的那条；已有的记忆一律不改，包括它们的取代关系。来源角色照原样存，这个部署上没有她也照样导入。导入后服务器在后台给新加的记忆算向量。
+导入时按「主人 + 原文」去重：这位用户在那位角色的那本里已经有同样原文的记忆，就不新加，包里指向它的取代关系对应到已有的那条；已有的记忆一律不改，包括它们的取代关系。主人、来源角色、亲口/听说、听谁说的都照原样存，这个部署上没有她也照样导入。导入后服务器在后台给新加的记忆算向量。
 
 ### `cycles`：周期记录
 
