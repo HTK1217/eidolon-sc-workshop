@@ -166,7 +166,10 @@ async def test_deleting_a_user_deletes_their_groups(
     assert deleted.status_code == 204, deleted.text
 
     with sqlite3.connect(settings.database_path) as db:
-        for table in ("group_chats", "group_members", "group_messages", "group_icons"):
+        for table in (
+            "group_chats", "group_members", "group_messages", "group_icons",
+            "group_sessions", "group_memories",
+        ):
             count = db.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]
             assert count == 0, f"{table} 里还有 {count} 行"
     assert account["id"]

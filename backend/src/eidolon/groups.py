@@ -37,6 +37,7 @@ from eidolon.characters import Character
 from eidolon.clock import Clock
 from eidolon.data_access import Database
 from eidolon.delivery_cues import without_cues
+from eidolon.group_memory import GroupMemories
 from eidolon.live_config import LiveConfig
 from eidolon.llm import ChatMessage
 from eidolon.notebook import Notebook, notes_lines
@@ -128,9 +129,17 @@ CREATE TABLE IF NOT EXISTS group_chats (
     next_auto_at TEXT,
     stop_reason TEXT,
     background_color TEXT,
+    current_session_id TEXT,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS group_sessions (
+    id TEXT PRIMARY KEY,
+    group_id TEXT NOT NULL REFERENCES group_chats(id) ON DELETE CASCADE,
+    user_id TEXT NOT NULL REFERENCES users(id),
+    created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS group_sessions_by_group ON group_sessions (group_id, created_at);
 CREATE TABLE IF NOT EXISTS group_icons (
     group_id TEXT PRIMARY KEY REFERENCES group_chats(id) ON DELETE CASCADE,
     image BLOB NOT NULL,
@@ -150,6 +159,7 @@ CREATE TABLE IF NOT EXISTS group_messages (
     speaker TEXT NOT NULL,
     text TEXT NOT NULL,
     zh TEXT NOT NULL DEFAULT '',
+    session_id TEXT,
     created_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS group_messages_by_group ON group_messages (group_id, id);
@@ -177,6 +187,7 @@ class Chat:
     next_auto_at: str | None
     stop_reason: str | None
     background_color: str | None
+    session_id: str
     created_at: str
 
 
@@ -213,6 +224,7 @@ class Groups:
         bulletin: Bulletin | None = None,
         affinities: Affinities | None = None,
         world: World | None = None,
+        group_memories: GroupMemories | None = None,
     ) -> None:
         self._db = db
         self._clock = clock
@@ -222,6 +234,7 @@ class Groups:
         self._bulletin = bulletin
         self._affinities = affinities
         self._world = world
+        self._group_memories = group_memories
         self._busy: set[str] = set()
         """Groups answering or talking on their own right now."""
         self._tasks: dict[str, asyncio.Task[None]] = {}
@@ -239,8 +252,8 @@ class Groups:
     def _chats(self, db: sqlite3.Connection, user_id: str) -> list[Chat]:
         rows = db.execute(
             "SELECT id, user_id, name, auto_on, interval_s, max_lines, topic_no,"
-            " next_auto_at, created_at, stop_reason, background_color FROM group_chats"
-            " WHERE user_id = ? ORDER BY created_at DESC, rowid DESC",
+            " next_auto_at, created_at, stop_reason, background_color, current_session_id"
+            " FROM group_chats WHERE user_id = ? ORDER BY created_at DESC, rowid DESC",
             (user_id,),
         ).fetchall()
         return [_chat(row) for row in rows]
@@ -251,8 +264,8 @@ class Groups:
             members = _members(db, chat.id, self._characters)
             preview = db.execute(
                 "SELECT id, speaker, text, zh, topic_no, created_at FROM group_messages"
-                " WHERE group_id = ? ORDER BY id DESC LIMIT 1",
-                (chat.id,),
+                " WHERE group_id = ? AND session_id = ? ORDER BY id DESC LIMIT 1",
+                (chat.id, chat.session_id),
             ).fetchone()
             last = _line(preview, self._characters) if preview is not None else None
             groups.append(
@@ -284,8 +297,8 @@ class Groups:
     def _chat(self, db: sqlite3.Connection, user_id: str, group_id: str) -> Chat | None:
         row = db.execute(
             "SELECT id, user_id, name, auto_on, interval_s, max_lines, topic_no,"
-            " next_auto_at, created_at, stop_reason, background_color FROM group_chats"
-            " WHERE id = ? AND user_id = ?",
+            " next_auto_at, created_at, stop_reason, background_color, current_session_id"
+            " FROM group_chats WHERE id = ? AND user_id = ?",
             (group_id, user_id),
         ).fetchone()
         return _chat(row) if row is not None else None
@@ -294,8 +307,8 @@ class Groups:
         members = _members(db, chat.id, self._characters)
         rows = db.execute(
             "SELECT id, speaker, text, zh, topic_no, created_at FROM group_messages"
-            " WHERE group_id = ? ORDER BY id",
-            (chat.id,),
+            " WHERE group_id = ? AND session_id = ? ORDER BY id",
+            (chat.id, chat.session_id),
         ).fetchall()
         lines = [_line(row, self._characters) for row in rows]
         return {
@@ -310,6 +323,7 @@ class Groups:
                 if line.topic_no == chat.topic_no and line.speaker != USER_SPEAKER
             ),
             "replying": chat.id in self._busy,
+            "session_id": chat.session_id,
             "next_auto_at": chat.next_auto_at,
             "auto_stop_reason": chat.stop_reason,
             "background_color": chat.background_color,
@@ -345,6 +359,15 @@ class Groups:
             " (id, user_id, name, auto_on, interval_s, max_lines, topic_no, created_at, updated_at)"
             " VALUES (?, ?, ?, 0, ?, ?, 0, ?, ?)",
             (group_id, user_id, name, DEFAULT_INTERVAL, DEFAULT_MAX_LINES, stamp, stamp),
+        )
+        session_id = secrets.token_urlsafe(12)
+        db.execute(
+            "INSERT INTO group_sessions (id, group_id, user_id, created_at) VALUES (?, ?, ?, ?)",
+            (session_id, group_id, user_id, stamp),
+        )
+        db.execute(
+            "UPDATE group_chats SET current_session_id = ? WHERE id = ?",
+            (session_id, group_id),
         )
         db.executemany(
             "INSERT INTO group_members (group_id, character_id) VALUES (?, ?)",
@@ -456,10 +479,108 @@ class Groups:
         if kept is None:
             return False
         db.execute("DELETE FROM group_messages WHERE group_id = ?", (group_id,))
+        db.execute("DELETE FROM group_memories WHERE group_id = ?", (group_id,))
+        db.execute("DELETE FROM group_sessions WHERE group_id = ?", (group_id,))
         db.execute("DELETE FROM group_members WHERE group_id = ?", (group_id,))
         db.execute("DELETE FROM group_icons WHERE group_id = ?", (group_id,))
         db.execute("DELETE FROM group_chats WHERE id = ?", (group_id,))
         return True
+
+    async def new_conversation(self, user_id: str, group_id: str) -> bool:
+        """Start a new conversation in the group, the old one becoming history; the
+        automatic talk stops. False when the group is not the user's."""
+        return await self._db.write(self._new_conversation, user_id, group_id, self._clock())
+
+    def _new_conversation(
+        self, db: sqlite3.Connection, user_id: str, group_id: str, now: datetime
+    ) -> bool:
+        kept = db.execute(
+            "SELECT 1 FROM group_chats WHERE id = ? AND user_id = ?", (group_id, user_id)
+        ).fetchone()
+        if kept is None:
+            return False
+        session_id = secrets.token_urlsafe(12)
+        db.execute(
+            "INSERT INTO group_sessions (id, group_id, user_id, created_at) VALUES (?, ?, ?, ?)",
+            (session_id, group_id, user_id, now.isoformat()),
+        )
+        db.execute(
+            "UPDATE group_chats SET current_session_id = ?, auto_on = 0, next_auto_at = NULL,"
+            " stop_reason = 'off', topic_no = 0, updated_at = ? WHERE id = ?",
+            (session_id, now.isoformat(), group_id),
+        )
+        return True
+
+    async def conversations(self, user_id: str, group_id: str) -> list[dict] | None:
+        """The group's conversations, current first, each with its dates and first and
+        last line; None when the group is not the user's."""
+        return await self._db.read(self._conversations, user_id, group_id)
+
+    def _conversations(
+        self, db: sqlite3.Connection, user_id: str, group_id: str
+    ) -> list[dict] | None:
+        group = db.execute(
+            "SELECT current_session_id FROM group_chats WHERE id = ? AND user_id = ?",
+            (group_id, user_id),
+        ).fetchone()
+        if group is None:
+            return None
+        rows = db.execute(
+            "SELECT s.id, s.created_at,"
+            " (SELECT COUNT(*) FROM group_messages m WHERE m.session_id = s.id),"
+            " (SELECT text FROM group_messages m WHERE m.session_id = s.id AND m.speaker = ?"
+            "  ORDER BY m.id LIMIT 1),"
+            " (SELECT speaker FROM group_messages m WHERE m.session_id = s.id"
+            "  ORDER BY m.id DESC LIMIT 1),"
+            " (SELECT text FROM group_messages m WHERE m.session_id = s.id"
+            "  ORDER BY m.id DESC LIMIT 1),"
+            " (SELECT zh FROM group_messages m WHERE m.session_id = s.id"
+            "  ORDER BY m.id DESC LIMIT 1)"
+            " FROM group_sessions s WHERE s.group_id = ? ORDER BY s.created_at DESC, s.rowid DESC",
+            (USER_SPEAKER, group_id),
+        ).fetchall()
+        return [
+            {
+                "id": row[0],
+                "created_at": row[1],
+                "current": row[0] == group[0],
+                "message_count": row[2],
+                "first_user_text": row[3],
+                "last_message": (
+                    {"speaker": row[4], "text": row[5], "zh": row[6] or ""}
+                    if row[4] is not None else None
+                ),
+            }
+            for row in rows
+        ]
+
+    async def read_conversation(
+        self, user_id: str, group_id: str, session_id: str
+    ) -> dict | None:
+        """One past conversation of the group and its lines; None when it is not the
+        user's or not the group's."""
+        return await self._db.read(self._read_conversation, user_id, group_id, session_id)
+
+    def _read_conversation(
+        self, db: sqlite3.Connection, user_id: str, group_id: str, session_id: str
+    ) -> dict | None:
+        kept = db.execute(
+            "SELECT s.created_at FROM group_sessions s JOIN group_chats g ON g.id = s.group_id"
+            " WHERE s.id = ? AND s.group_id = ? AND g.user_id = ?",
+            (session_id, group_id, user_id),
+        ).fetchone()
+        if kept is None:
+            return None
+        rows = db.execute(
+            "SELECT id, speaker, text, zh, topic_no, created_at FROM group_messages"
+            " WHERE group_id = ? AND session_id = ? ORDER BY id",
+            (group_id, session_id),
+        ).fetchall()
+        return {
+            "id": session_id,
+            "created_at": kept[0],
+            "messages": [asdict(_line(row, self._characters)) for row in rows],
+        }
 
     async def set_icon(self, user_id: str, group_id: str, upload: bytes) -> bool:
         """Keep `upload` as the group's icon; False when the group is not the user's."""
@@ -552,7 +673,9 @@ class Groups:
                 self._busy.discard(group_id)
                 return None
             now = self._clock()
-            await self._db.write(_add_user_line, user_id, group_id, text, now, chat.auto_on)
+            await self._db.write(
+                _add_user_line, user_id, group_id, chat.session_id, text, now, chat.auto_on
+            )
             chat = await self._db.read(self._chat, user_id, group_id)
             if chat is None:
                 self._busy.discard(group_id)
@@ -585,7 +708,8 @@ class Groups:
             auto_on=state["auto_on"], interval_s=state["interval_s"],
             max_lines=state["max_lines"], topic_no=state["topic_no"],
             next_auto_at=state["next_auto_at"], stop_reason=state["auto_stop_reason"],
-            background_color=state["background_color"], created_at=state["created_at"],
+            background_color=state["background_color"], session_id=state["session_id"],
+            created_at=state["created_at"],
         )
         lines = state["messages"]
         members = await self._available(user_id, state["members"])
@@ -595,19 +719,30 @@ class Groups:
         roster = [entry["name"] for entry in state["members"]]
         scores, _ = await self._judged(members, lines, latest, ending=False)
         chosen = _turn_speakers(members, scores, lines)
+        spoken: list[dict] = []
         for member in chosen:
             line = await self._speak(user_id, chat, member, lines, latest, roster)
             if line is None:
                 continue
             await self._db.write(
-                _add_line, user_id, chat.id, chat.topic_no, member.character.id,
-                *line, self._clock(),
+                _add_line, user_id, chat.id, chat.session_id, chat.topic_no,
+                member.character.id, *line, self._clock(),
             )
-            lines = [*lines, {
+            said = {
                 "speaker": member.character.id, "name": member.character.name,
                 "text": line[0], "zh": line[1], "topic_no": chat.topic_no,
                 "created_at": self._clock().isoformat(),
-            }]
+            }
+            lines = [*lines, said]
+            spoken.append(said)
+        if spoken and self._group_memories is not None:
+            owner = self._characters.get(spoken[0]["speaker"])
+            if owner is not None:
+                self._group_memories.write_down(
+                    user_id, chat.id, chat.name, owner,
+                    [member.character for member in members],
+                    lines[: -(len(spoken) + 1)], latest, spoken,
+                )
 
     async def _available(self, user_id: str, members: Sequence[dict]) -> list[Member]:
         """The members who may speak now: those still configured, and not in a cooldown."""
@@ -713,8 +848,8 @@ class Groups:
                 return False
             now = self._clock()
             await self._db.write(
-                _add_line, chat.user_id, chat.id, chat.topic_no, speaker.character.id,
-                *line, now,
+                _add_line, chat.user_id, chat.id, chat.session_id, chat.topic_no,
+                speaker.character.id, *line, now,
             )
             if topic_lines + 1 >= chat.max_lines:
                 await self._stop_auto(group_id, "max_lines")
@@ -727,8 +862,8 @@ class Groups:
     def _auto_chat(self, db: sqlite3.Connection, group_id: str) -> Chat | None:
         row = db.execute(
             "SELECT id, user_id, name, auto_on, interval_s, max_lines, topic_no,"
-            " next_auto_at, created_at, stop_reason, background_color FROM group_chats"
-            " WHERE id = ?",
+            " next_auto_at, created_at, stop_reason, background_color, current_session_id"
+            " FROM group_chats WHERE id = ?",
             (group_id,),
         ).fetchone()
         return _chat(row) if row is not None else None
@@ -785,6 +920,10 @@ class Groups:
             await self._bulletin.matching(user_id, mentioned)
             if self._bulletin is not None else []
         )
+        remembered = (
+            await self._group_memories.prompt(chat.id)
+            if self._group_memories is not None else []
+        )
         everyone = "、".join([name for name in roster if name])
         system = "\n\n".join(
             [
@@ -801,6 +940,7 @@ class Groups:
                 now_prompt(profile, now, timezone, "typing", tier_prompt(member.status)),
                 *notes_lines(notes),
                 *bulletin_lines(board),
+                *remembered,
             ]
         )
         ask = (
@@ -909,6 +1049,28 @@ def _open(db: sqlite3.Connection) -> None:
         db.execute("ALTER TABLE group_chats ADD COLUMN stop_reason TEXT")
     if "background_color" not in columns:
         db.execute("ALTER TABLE group_chats ADD COLUMN background_color TEXT")
+    if "current_session_id" not in columns:
+        db.execute("ALTER TABLE group_chats ADD COLUMN current_session_id TEXT")
+    message_columns = {row[1] for row in db.execute("PRAGMA table_info(group_messages)")}
+    if "session_id" not in message_columns:
+        db.execute("ALTER TABLE group_messages ADD COLUMN session_id TEXT")
+    # Every group made before conversations existed gets one holding its history.
+    rows = db.execute(
+        "SELECT id, user_id, created_at FROM group_chats WHERE current_session_id IS NULL"
+    ).fetchall()
+    for group_id, user_id, created_at in rows:
+        session_id = secrets.token_urlsafe(12)
+        db.execute(
+            "INSERT INTO group_sessions (id, group_id, user_id, created_at) VALUES (?, ?, ?, ?)",
+            (session_id, group_id, user_id, created_at),
+        )
+        db.execute(
+            "UPDATE group_chats SET current_session_id = ? WHERE id = ?", (session_id, group_id)
+        )
+        db.execute(
+            "UPDATE group_messages SET session_id = ? WHERE group_id = ? AND session_id IS NULL",
+            (session_id, group_id),
+        )
 
 
 def _chat(row: Sequence) -> Chat:
@@ -924,6 +1086,7 @@ def _chat(row: Sequence) -> Chat:
         created_at=row[8],
         stop_reason=row[9],
         background_color=row[10],
+        session_id=row[11],
     )
 
 
@@ -1017,6 +1180,7 @@ def _add_user_line(
     db: sqlite3.Connection,
     user_id: str,
     group_id: str,
+    session_id: str,
     text: str,
     now: datetime,
     auto_on: bool,
@@ -1037,9 +1201,9 @@ def _add_user_line(
     )
     db.execute(
         "INSERT INTO group_messages"
-        " (group_id, user_id, topic_no, speaker, text, zh, created_at)"
-        " VALUES (?, ?, ?, ?, ?, '', ?)",
-        (group_id, user_id, topic_no, USER_SPEAKER, text, now.isoformat()),
+        " (group_id, user_id, topic_no, speaker, text, zh, session_id, created_at)"
+        " VALUES (?, ?, ?, ?, ?, '', ?, ?)",
+        (group_id, user_id, topic_no, USER_SPEAKER, text, session_id, now.isoformat()),
     )
 
 
@@ -1047,6 +1211,7 @@ def _add_line(
     db: sqlite3.Connection,
     user_id: str,
     group_id: str,
+    session_id: str,
     topic_no: int,
     speaker: str,
     text: str,
@@ -1055,9 +1220,9 @@ def _add_line(
 ) -> None:
     db.execute(
         "INSERT INTO group_messages"
-        " (group_id, user_id, topic_no, speaker, text, zh, created_at)"
-        " VALUES (?, ?, ?, ?, ?, ?, ?)",
-        (group_id, user_id, topic_no, speaker, text, zh, now.isoformat()),
+        " (group_id, user_id, topic_no, speaker, text, zh, session_id, created_at)"
+        " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        (group_id, user_id, topic_no, speaker, text, zh, session_id, now.isoformat()),
     )
     db.execute(
         "UPDATE group_chats SET updated_at = ? WHERE id = ?", (now.isoformat(), group_id)

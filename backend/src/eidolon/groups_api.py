@@ -40,6 +40,7 @@ class IconInput(BaseModel):
 
 def add_group_routes(app: FastAPI, backend: Backend) -> None:
     groups = backend.groups
+    memories = backend.group_memories
 
     async def shown(user_id: str, group_id: str) -> dict:
         group = await groups.read(user_id, group_id)
@@ -116,6 +117,59 @@ def add_group_routes(app: FastAPI, backend: Backend) -> None:
         if not await groups.delete_icon(user_id, group_id):
             raise HTTPException(404, "工作群不存在")
         return await shown(user_id, group_id)
+
+    @app.post("/api/groups/{group_id}/conversations", status_code=201)
+    async def new_conversation(group_id: str, user_id: UserId) -> dict:
+        """Start a new conversation in the group; the old one becomes history."""
+        if not await groups.new_conversation(user_id, group_id):
+            raise HTTPException(404, "工作群不存在")
+        return await shown(user_id, group_id)
+
+    @app.get("/api/groups/{group_id}/conversations")
+    async def list_conversations(group_id: str, user_id: UserId) -> list[dict]:
+        """The group's conversations, current first."""
+        found = await groups.conversations(user_id, group_id)
+        if found is None:
+            raise HTTPException(404, "工作群不存在")
+        return found
+
+    @app.get("/api/groups/{group_id}/conversations/{session_id}")
+    async def read_conversation(group_id: str, session_id: str, user_id: UserId) -> dict:
+        """One past conversation of the group and its lines."""
+        found = await groups.read_conversation(user_id, group_id, session_id)
+        if found is None:
+            raise HTTPException(404, "这段对话不存在")
+        return found
+
+    @app.get("/api/groups/{group_id}/memories")
+    async def list_memories(group_id: str, user_id: UserId) -> dict:
+        """The group's own memories, newest first, with the member who heard each."""
+        if await groups.read(user_id, group_id) is None:
+            raise HTTPException(404, "工作群不存在")
+        return {
+            "memories": [
+                {
+                    "id": memory.id,
+                    "character_id": memory.character_id,
+                    "character_name": memory.character_name,
+                    "text": memory.text,
+                    "created_at": memory.created_at,
+                    "superseded": memory.superseded_by is not None,
+                }
+                for memory in await memories.entries(user_id, group_id)
+            ]
+        }
+
+    @app.delete("/api/groups/{group_id}/memories/{memory_id}", status_code=204)
+    async def delete_memory(group_id: str, memory_id: int, user_id: UserId) -> None:
+        if not await memories.delete(user_id, group_id, memory_id):
+            raise HTTPException(404, "记忆不存在")
+
+    @app.delete("/api/groups/{group_id}/memories", status_code=204)
+    async def clear_memories(group_id: str, user_id: UserId) -> None:
+        if await groups.read(user_id, group_id) is None:
+            raise HTTPException(404, "工作群不存在")
+        await memories.clear(user_id, group_id)
 
     @app.get("/api/groups/{group_id}/icon")
     async def group_icon(group_id: str, user_id: UserId) -> Response:

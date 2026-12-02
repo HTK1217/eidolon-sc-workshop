@@ -47,6 +47,7 @@ from eidolon.characters import Character, load_characters
 from eidolon.drink_catalog import check_bar_tastes, drinks_path, load_drink_catalog
 from eidolon.gift_catalog import Gift, check_liked_gifts, gifts_path, load_gift_catalog
 from eidolon.gifts import Gifts
+from eidolon.group_memory import GroupMemories
 from eidolon.groups import Groups
 from eidolon.happenings import Happenings
 from eidolon.her_now import HerNow
@@ -137,6 +138,8 @@ class Backend:
     """Every user's bulletin board, which all of their characters see."""
     groups: Groups
     """Every user's work groups, and their automatic talk."""
+    group_memories: GroupMemories
+    """Every work group's own memories."""
     job_templates: JobTemplates
     """The work templates each producer writes for themselves."""
     engine: ConversationEngine
@@ -247,6 +250,7 @@ class Backend:
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
         await self.groups.aclose()
+        await self.group_memories.aclose()
         for close in reversed(self._closers):
             result = close()
             if result is not None:
@@ -488,8 +492,10 @@ def build(
         lambda: config.history_turns, world, affinities, config.affinity_judge(), photos,
         happenings, notebook, bulletin,
     )
+    group_memories = GroupMemories(database, clock, characters, config)
     groups = Groups(
-        database, clock, characters, config, notebook, bulletin, affinities, world
+        database, clock, characters, config, notebook, bulletin, affinities, world,
+        group_memories=group_memories,
     )
     admissions = Admissions(
         usage, activity, own_keys, cooldown_until=affinities.cooldown_until
@@ -536,6 +542,7 @@ def build(
         notebook=notebook,
         bulletin=bulletin,
         groups=groups,
+        group_memories=group_memories,
         job_templates=job_templates,
         engine=engine,
         usage=usage,
