@@ -21,6 +21,36 @@ async def memories(client: httpx.AsyncClient, group_id: str) -> list[dict]:
     return (await client.get(f"/api/groups/{group_id}/memories")).json()["memories"]
 
 
+async def test_a_members_own_fact_is_kept_and_shared(
+    make_client: ClientFactory, characters: CharacterConfig
+) -> None:
+    characters.add("idol3", "偶像3", "# 人设\n你是偶像3。", color="#88ccff")
+    background = FakeBackgroundLLM(
+        '{"memories": [{"text": "偶像3周六要参加练习", "about": "idol3",'
+        ' "supersedes": []}]}'
+    )
+    llm = FakeLLM(["<ja>土曜日は練習なんだ。</ja><zh>周六要练习哦。</zh>"])
+    clients = FakeServiceClients(llm)
+    clients.judge.retrieval = {"mano": 0.1, "kogane": 0.1, "idol3": 0.9}
+    client = make_client(
+        llm, retrieval_judge=FakeJudge(), clients=clients, background_llm=background
+    )
+    group = (
+        await client.post(
+            "/api/groups",
+            json={"name": "成员记忆群", "character_ids": ["mano", "kogane", "idol3"]},
+        )
+    ).json()
+
+    await client.post(f"/api/groups/{group['id']}/messages", json={"text": "周末有什么安排？"})
+    await wait_done(client, group["id"])
+    found = await memories(client, group["id"])
+    assert len(found) == 1
+    assert found[0]["about"] == "idol3"
+    assert found[0]["character_id"] == "idol3", "成员自己的事由她自己记着"
+    assert found[0]["text"] == "偶像3周六要参加练习"
+
+
 async def test_group_memories_are_shared_but_superseded_only_by_their_owner(
     make_client: ClientFactory, characters: CharacterConfig
 ) -> None:

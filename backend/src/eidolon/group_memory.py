@@ -8,7 +8,9 @@
 """
 
 import asyncio
+import json
 import logging
+import re
 import sqlite3
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -19,7 +21,7 @@ from eidolon.clock import Clock
 from eidolon.data_access import Database
 from eidolon.live_config import LiveConfig
 from eidolon.llm import ChatMessage
-from eidolon.memory import SHOWN_MEMORIES, NewMemory, _INSTRUCTIONS, parse_memories
+from eidolon.memory import MAX_MEMORY_LENGTH, MAX_NEW_MEMORIES, SHOWN_MEMORIES
 
 log = logging.getLogger(__name__)
 
@@ -34,6 +36,7 @@ CREATE TABLE IF NOT EXISTS group_memories (
     group_id TEXT NOT NULL REFERENCES group_chats(id) ON DELETE CASCADE,
     user_id TEXT NOT NULL REFERENCES users(id),
     character_id TEXT NOT NULL,
+    about TEXT NOT NULL DEFAULT 'producer',
     text TEXT NOT NULL,
     created_at TEXT NOT NULL,
     superseded_by INTEGER,
@@ -50,6 +53,8 @@ class Memory:
     character_id: str
     """The member who heard it; only her own memories it may supersede."""
     character_name: str | None
+    about: str
+    """`producer` for something about the user, or the member's id for something she said."""
     text: str
     created_at: str
     superseded_by: int | None = None
@@ -57,6 +62,15 @@ class Memory:
     @property
     def holding(self) -> bool:
         return self.superseded_by is None
+
+
+@dataclass(frozen=True)
+class Written:
+    """One memory the background model wrote down: `about` is `producer` or a member id."""
+
+    text: str
+    about: str = "producer"
+    supersedes: tuple[int, ...] = ()
 
 
 class GroupMemories:
@@ -151,6 +165,10 @@ class GroupMemories:
         if pending := self._pending.get(group_id):
             await asyncio.wait(set(pending), timeout=SETTLE_TIMEOUT)
 
+    async def _settle_all(self) -> None:
+        if tasks := {task for pending in self._pending.values() for task in pending}:
+            await asyncio.wait(tasks, timeout=SETTLE_TIMEOUT)
+
     async def _write(
         self,
         user_id: str,
@@ -163,7 +181,7 @@ class GroupMemories:
         replies: list[dict],
     ) -> None:
         try:
-            shown = await self._db.read(self._owner_holding, group_id, owner.id)
+            shown = await self._db.read(self._holding, group_id, SHOWN_MEMORIES)
             prompt = _extraction_prompt(
                 group_name, owner, members, history, text, replies, shown,
                 self._clock().astimezone(UTC),
@@ -176,7 +194,7 @@ class GroupMemories:
                 ])
             finally:
                 lease.release()
-            written = parse_memories(answer)
+            written = _parse_written(answer, members)
             if written is None:
                 log.warning("background model wrote no group memories JSON in %s", group_id)
                 return
@@ -188,7 +206,8 @@ class GroupMemories:
 
     def _entries(self, db: sqlite3.Connection, user_id: str, group_id: str) -> list[Memory]:
         rows = db.execute(
-            "SELECT m.id, m.group_id, m.character_id, m.text, m.created_at, m.superseded_by"
+            "SELECT m.id, m.group_id, m.character_id, m.about, m.text, m.created_at,"
+            " m.superseded_by"
             " FROM group_memories m JOIN group_chats g ON g.id = m.group_id"
             " WHERE m.group_id = ? AND g.user_id = ? ORDER BY m.id DESC",
             (group_id, user_id),
@@ -207,9 +226,10 @@ class GroupMemories:
         self, db: sqlite3.Connection, group_id: str, limit: int
     ) -> list[Memory]:
         rows = db.execute(
-            "SELECT id, group_id, character_id, text, created_at, superseded_by"
-            " FROM group_memories WHERE group_id = ? AND superseded_by IS NULL"
-            " ORDER BY id DESC LIMIT ?",
+            "SELECT id, group_id, character_id, about, text, created_at, superseded_by"
+            " FROM (SELECT id, group_id, character_id, about, text, created_at, superseded_by"
+            "       FROM group_memories WHERE group_id = ? AND superseded_by IS NULL"
+            "       ORDER BY id DESC LIMIT ?) ORDER BY id",
             (group_id, limit),
         ).fetchall()
         return [self._memory(*row) for row in rows]
@@ -218,7 +238,7 @@ class GroupMemories:
         self, db: sqlite3.Connection, group_id: str, character_id: str
     ) -> list[Memory]:
         rows = db.execute(
-            "SELECT id, group_id, character_id, text, created_at, superseded_by"
+            "SELECT id, group_id, character_id, about, text, created_at, superseded_by"
             " FROM group_memories WHERE group_id = ? AND character_id = ?"
             " AND superseded_by IS NULL ORDER BY id DESC LIMIT ?",
             (group_id, character_id, SHOWN_MEMORIES),
@@ -231,28 +251,29 @@ class GroupMemories:
         user_id: str,
         group_id: str,
         owner_id: str,
-        written: list[NewMemory],
+        written: list[Written],
         shown: list[Memory],
         created_at: str,
     ) -> list[Memory]:
         added: list[Memory] = []
         for memory in written:
+            owner = owner_id if memory.about == "producer" else memory.about
             kept = db.execute(
                 "SELECT id, superseded_by IS NOT NULL FROM group_memories"
                 " WHERE group_id = ? AND character_id = ? AND text = ?",
-                (group_id, owner_id, memory.text),
+                (group_id, owner, memory.text),
             ).fetchone()
             if kept is None:
                 cursor = db.execute(
                     "INSERT INTO group_memories"
-                    " (group_id, user_id, character_id, text, created_at)"
-                    " VALUES (?, ?, ?, ?, ?)",
-                    (group_id, user_id, owner_id, memory.text, created_at),
+                    " (group_id, user_id, character_id, about, text, created_at)"
+                    " VALUES (?, ?, ?, ?, ?, ?)",
+                    (group_id, user_id, owner, memory.about, memory.text, created_at),
                 )
                 assert cursor.lastrowid is not None
                 id = cursor.lastrowid
                 added.append(self._memory(
-                    id, group_id, owner_id, memory.text, created_at
+                    id, group_id, owner, memory.about, memory.text, created_at
                 ))
             else:
                 id, superseded = kept
@@ -261,18 +282,52 @@ class GroupMemories:
                 db.execute(
                     "UPDATE group_memories SET superseded_by = NULL WHERE id = ?", (id,)
                 )
-            # Only the owner's own memories may be superseded.
+            # Only the same member's own memories may be superseded: a memory owned by
+            # ルカ never replaces one owned by 美琴, even if the model names its number.
             db.executemany(
                 "UPDATE group_memories SET superseded_by = ?"
                 " WHERE id = ? AND group_id = ? AND character_id = ?"
                 " AND superseded_by IS NULL",
                 [
-                    (id, shown[n - 1].id, group_id, owner_id)
+                    (id, target.id, group_id, owner)
                     for n in memory.supersedes
-                    if 1 <= n <= len(shown) and shown[n - 1].id != id
+                    if 1 <= n <= len(shown)
+                    and (target := shown[n - 1]).character_id == owner
+                    and target.id != id
                 ],
             )
         return added
+
+    async def for_character(
+        self, user_id: str, character_id: str, text: str, limit: int = 3
+    ) -> str | None:
+        """What this member herself remembers from her work groups, when `text` mentions
+        something in it: a prompt section, or None. Group memories of other members are
+        never read here."""
+        if not text.strip():
+            return None
+        await self._settle_all()
+        rows = await self._db.read(self._character_holding, user_id, character_id)
+        found: list[Memory] = []
+        seen: set[str] = set()
+        for memory in rows:
+            if memory.text in seen:
+                continue
+            if not _mentions(memory.text, text, self._characters):
+                continue
+            seen.add(memory.text)
+            found.append(memory)
+            if len(found) >= limit:
+                break
+        if not found:
+            return None
+        lines = [
+            "# 你在工作群里知道的事",
+            "这些是你在工作群里听制作人说的、或群里发生的事；合适的时候自然提起，"
+            "不要说是「群记忆」，也不要说是在群里听谁说的。",
+            *[f"- {memory.text}" for memory in found],
+        ]
+        return "\n".join(lines)
 
     def _delete(self, db: sqlite3.Connection, user_id: str, group_id: str, memory_id: int) -> bool:
         row = db.execute(
@@ -298,15 +353,114 @@ class GroupMemories:
             (group_id, group_id, user_id),
         )
 
+    def _character_holding(
+        self, db: sqlite3.Connection, user_id: str, character_id: str
+    ) -> list[Memory]:
+        rows = db.execute(
+            "SELECT m.id, m.group_id, m.character_id, m.about, m.text, m.created_at,"
+            " m.superseded_by FROM group_memories m JOIN group_chats g ON g.id = m.group_id"
+            " WHERE g.user_id = ? AND m.character_id = ? AND m.superseded_by IS NULL"
+            " ORDER BY m.id DESC",
+            (user_id, character_id),
+        ).fetchall()
+        return [self._memory(*row) for row in rows]
+
     def _memory(
-        self, id: int, group_id: str, character_id: str, text: str, created_at: str,
-        superseded_by: int | None = None,
+        self, id: int, group_id: str, character_id: str, about: str, text: str,
+        created_at: str, superseded_by: int | None = None,
     ) -> Memory:
         character = self._characters.get(character_id)
         return Memory(
-            id, group_id, character_id, character.name if character else None, text,
+            id, group_id, character_id, character.name if character else None, about, text,
             created_at, superseded_by,
         )
+
+
+def _mentions(memory: str, text: str, characters: dict[str, Character]) -> bool:
+    """Whether the user's `text` mentions something in `memory`: a member's name, or a
+    distinctive two-to-four-character run of the memory. Deliberately simple: only used to
+    bring a group memory into a private turn when the topic comes up."""
+    query = text.strip()
+    if not query:
+        return False
+    body = memory.replace("制作人", "")
+    for character in characters.values():
+        names = {character.name, character.name_zh, character.short_name}
+        if any(name and name in body and name in query for name in names):
+            return True
+    for run in re.findall(r"[\u4e00-\u9fffA-Za-z0-9]{2,}", body):
+        for size in (2, 3, 4):
+            for start in range(0, len(run) - size + 1):
+                token = run[start : start + size]
+                if token in _STOP or token in query:
+                    return True
+    return False
+
+
+_STOP = frozenset({
+    "制作", "人的", "一个", "一只", "最近", "今天", "明天", "平时", "喜欢", "自己",
+    "什么", "这个", "那个", "时候", "已经", "还是", "就是", "没有", "可以",
+})
+
+_GROUP_INSTRUCTIONS = """\
+你负责替《偶像大师 闪耀色彩》283 事务所工作群里的成员记住两类事：
+1. 关于制作人本人的、值得长期记住的信息；
+2. 成员自己说过的、值得长期记住的事。
+
+读下面的群聊，只从制作人最新的一句话和成员最近说的话里找。只记过后仍有意义的事：
+- 制作人自己透露的个人情况、喜好、经历、计划、身边的人和宠物、希望偶像记住的事；\
+会持续几天、朋友过后会问起的近况（生病、考试、面试、搬家、出差）。
+- 成员自己说的计划、经历、喜好、和别人的关系；能持续几天以上的事才记，\
+当天就会过去的情绪（累、困、心情不好）和随口寒暄不记。
+- 不要记偶像的设定、原作剧情、制作人向偶像提的问题，也不要替成员编造她没说过的事。
+
+每条记忆是一句能单独看懂的中文。
+- 关于制作人的，以「制作人」开头，例如「制作人养了一只叫小白的猫」；about 写 "producer"。
+- 关于某位成员的，以她的名字开头，例如「風野灯織周六要参加练习」；about 写她的成员 id。
+- 提到「明天」「下周六」这样的相对时间时，换算成具体日期写下来。
+
+「已经记住的事」按编号列出（方括号里是这条记忆的主人）。写之前先对照：
+- 和已经记住的一样的，不要再写。
+- 更新或修正了某位主人的旧事（例如换了计划、补充了细节），写一条单独看也完整的新记忆，\
+写清从什么变成了什么，并在 supersedes 里写上被它取代的编号。\
+supersedes 只能写和这条新记忆同一个主人（同一个 about）的编号；写别人的编号会被忽略。
+- 两件事可以同时成立的（例如喜欢喝咖啡，最近也开始喝茶），新的照常写，不取代旧的。
+
+只输出 JSON，格式为 {"memories": [{"text": "……", "about": "producer" 或 "成员 id", \
+"supersedes": [编号]}]}；不取代任何记忆时 supersedes 写 []；没有值得记住的就输出 {"memories": []}。"""
+
+
+def _parse_written(answer: str, members: list[Character]) -> list[Written] | None:
+    """The memories in the background model's answer; None if it is not the JSON asked
+    for. `about` is `producer`, a member id, or a member's name, mapped to her id."""
+    start, end = answer.find("{"), answer.rfind("}")
+    try:
+        memories = json.loads(answer[start : end + 1])["memories"] if start >= 0 else None
+    except (ValueError, KeyError, TypeError):
+        return None
+    if not isinstance(memories, list):
+        return None
+    by_name = {member.name: member.id for member in members}
+    by_name |= {member.name_zh: member.id for member in members if member.name_zh}
+    written: dict[tuple[str, str], Written] = {}
+    for item in memories:
+        if not isinstance(item, dict):
+            continue
+        text = item.get("text")
+        about = item.get("about", "producer")
+        supersedes = item.get("supersedes")
+        if not isinstance(text, str) or not (text := text.strip()[:MAX_MEMORY_LENGTH]):
+            continue
+        if not isinstance(about, str):
+            continue
+        about = by_name.get(about, about)
+        if about != "producer" and about not in by_name.values():
+            continue
+        numbers = supersedes if isinstance(supersedes, list) else []
+        written.setdefault((text, about), Written(
+            text, about, tuple(dict.fromkeys(n for n in numbers if type(n) is int))
+        ))
+    return list(written.values())[:MAX_NEW_MEMORIES]
 
 
 def _extraction_prompt(
@@ -319,12 +473,15 @@ def _extraction_prompt(
     shown: list[Memory],
     now: datetime,
 ) -> list[ChatMessage]:
-    lines = [f"今天是 {now.year}年{now.month}月{now.day}日。", "# 已经记住的事（只有你知道）"]
-    lines += [f"{n}. {memory.text}" for n, memory in enumerate(shown, 1)] or [
-        "（还没有）"
-    ]
+    lines = [f"今天是 {now.year}年{now.month}月{now.day}日。", "# 已经记住的事"]
+    if shown:
+        for n, memory in enumerate(shown, 1):
+            who = "制作人" if memory.about == "producer" else memory.character_name or "成员"
+            lines.append(f"{n}. [{who}] {memory.text}")
+    else:
+        lines.append("（还没有）")
     lines += ["", f"# 群聊「{group_name}」"]
-    lines.append("群里的人：" + "、".join([member.name for member in members]) + "、制作人。")
+    lines.append("成员 id：" + "、".join(f"{member.id}（{member.name}）" for member in members))
     for line in history[-4:]:
         lines.append(f"{line['name']}：{line['text']}")
     lines += [f"制作人（最新的一句话）：{text}"]
@@ -332,11 +489,14 @@ def _extraction_prompt(
         lines.append(f"{reply['name']}：{reply['text']}")
     lines += [
         "",
-        f"只从制作人最新这句话里找值得记住的、关于制作人本人的信息。这些记忆是{owner.name}自己听的；"
-        "提到已经记住的事时，只有在上面「已经记住的事」里的编号才能写进 supersedes。"
+        f"关于制作人的记忆，主人是这一轮主要回应的{owner.name}；关于某位成员的记忆，主人是那位成员。"
+        "supersedes 里只能写和这条新记忆同一个主人的编号。",
     ]
-    return [ChatMessage("system", _INSTRUCTIONS), ChatMessage("user", "\n".join(lines))]
+    return [ChatMessage("system", _GROUP_INSTRUCTIONS), ChatMessage("user", "\n".join(lines))]
 
 
 def _open(db: sqlite3.Connection) -> None:
     db.executescript(_SCHEMA)
+    columns = {row[1] for row in db.execute("PRAGMA table_info(group_memories)")}
+    if "about" not in columns:
+        db.execute("ALTER TABLE group_memories ADD COLUMN about TEXT NOT NULL DEFAULT 'producer'")
