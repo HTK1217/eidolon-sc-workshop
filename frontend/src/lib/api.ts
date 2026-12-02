@@ -990,12 +990,20 @@ export async function expectNoContent(res: Response): Promise<void> {
   if (!res.ok) await json(res);
 }
 
-/** One line of a character's work notebook: the topic she matches in a turn, and what
- * she is to do when it comes up. */
-export type NotebookNote = { id: string; topic: string; body: string };
+/** One note: the topic matched in a turn, and what she is to do when it comes up. */
+export type NoteEntry = { id: string; topic: string; body: string };
+
+/** One line of a character's work notebook. */
+export type NotebookNote = NoteEntry;
+
+/** One line of the user's bulletin board, which all characters see. */
+export type BulletinNote = NoteEntry;
 
 /** One character's notebook, oldest note first. */
 export type Notebook = { character_id: string; notes: NotebookNote[] };
+
+/** The user's bulletin board, oldest note first. */
+export type Bulletin = { notes: BulletinNote[] };
 
 /** One character's notebook; each character has one of her own, out of the others' sight. */
 export async function getNotebook(characterId: string): Promise<Notebook> {
@@ -1041,6 +1049,28 @@ export async function copyNotebook(
     }),
   );
   return body.copied;
+}
+
+/** The user's bulletin board; every character sees it. */
+export async function getBulletin(): Promise<Bulletin> {
+  return json(await api("/api/bulletin"));
+}
+
+/** Keep a note on the board under `topic`; one already there under the same topic is replaced. */
+export async function saveBulletinNote(topic: string, body: string): Promise<BulletinNote> {
+  return json(
+    await api("/api/bulletin", {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ topic, body }),
+    }),
+  );
+}
+
+export async function deleteBulletinNote(noteId: string): Promise<void> {
+  await expectNoContent(
+    await api(`/api/bulletin/${encodeURIComponent(noteId)}`, { method: "DELETE" }),
+  );
 }
 
 /** 工作模板的类别，同 `lib/schedule` 的 `JobCategory`：练习、出镜、事务、私人。 */

@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 import { AboutSettings } from "@/components/AboutSettings";
 import { AdminEntry } from "@/components/AdminEntry";
 import { AppearanceSettings } from "@/components/AppearanceSettings";
+import { BulletinSettings } from "@/components/settings/BulletinSettings";
 import { CallSettings } from "@/components/CallSettings";
 import { CyclesSettings } from "@/components/CyclesSettings";
 import { DataPackageSettings } from "@/components/DataPackageSettings";
@@ -19,8 +20,8 @@ import { SignOutSettings } from "@/components/SignOutSettings";
 import { StatsSettings } from "@/components/StatsSettings";
 import type { SettingsCategory } from "@/lib/settingsCategory";
 
-/** 各类二级页面的内容，按 spec「设置：二级」。记忆、工作笔记本和统计自己带页首末端的操作，整页由它们画。 */
-const PANELS: Record<Exclude<SettingsCategory, "memories" | "notebook" | "stats">, ReactNode> = {
+/** 各类二级页面的内容，按 spec「设置：二级」。记忆、工作笔记本、公告板和统计自己带页首末端的操作，整页由它们画。 */
+const PANELS: Record<Exclude<SettingsCategory, "memories" | "notebook" | "bulletin" | "stats">, ReactNode> = {
   profile: <ProducerProfileSettings />,
   call: <CallSettings />,
   "reach-outs": <ReachOutsSettings />,
@@ -44,6 +45,7 @@ const PANELS: Record<Exclude<SettingsCategory, "memories" | "notebook" | "stats"
 export function SettingsCategoryPage({ category }: { category: SettingsCategory }) {
   if (category === "memories") return <MemoriesSettings />;
   if (category === "notebook") return <NotebookSettings />;
+  if (category === "bulletin") return <BulletinSettings />;
   if (category === "stats") return <StatsSettings />;
   return <SettingsPane category={category}>{PANELS[category]}</SettingsPane>;
 }

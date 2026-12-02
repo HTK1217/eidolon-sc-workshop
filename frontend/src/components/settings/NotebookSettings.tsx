@@ -6,7 +6,8 @@ import { FailureNotice } from "@/components/app/FailureNotice";
 import { PROSE_WIDTH } from "@/components/app/SettingsSection";
 import { useDirectory } from "@/components/conversations/ConversationDirectory";
 import { NotebookCopyDialog } from "@/components/settings/NotebookCopyDialog";
-import { NotebookEditor, type NotebookDraft } from "@/components/settings/NotebookEditor";
+import { NoteEditor, type NoteDraft } from "@/components/settings/NoteEditor";
+import { NoteList } from "@/components/settings/NoteList";
 import { SettingsPane } from "@/components/settings/SettingsPane";
 import {
   AlertDialog,
@@ -23,7 +24,6 @@ import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/u
 import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Spinner } from "@/components/ui/spinner";
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { copy } from "@/i18n";
 import {
   ApiError,
@@ -33,9 +33,9 @@ import {
   type NotebookNote,
 } from "@/lib/api";
 import { toFailure, type Failure } from "@/lib/failure";
-import { NOTEBOOK_MAX_NOTES, notebookFull } from "@/lib/notebook";
+import { NOTEBOOK_MAX_BODY, NOTEBOOK_MAX_NOTES, NOTEBOOK_MAX_TOPIC, notebookFull } from "@/lib/notebook";
 import { cn } from "@/lib/utils";
-import { CopyIcon, EditIcon, PlusIcon, TrashIcon } from "@/theme/icons";
+import { CopyIcon, PlusIcon } from "@/theme/icons";
 
 const t = copy.settings.notebook;
 
@@ -49,7 +49,7 @@ export function NotebookSettings() {
   const [chosenId, setChosenId] = useState<string | null>(null);
   const [notes, setNotes] = useState<NotebookNote[] | null>(null);
   const [failure, setFailure] = useState<Failure | null>(null);
-  const [editing, setEditing] = useState<NotebookDraft | null>(null);
+  const [editing, setEditing] = useState<NoteDraft | null>(null);
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -233,10 +233,14 @@ export function NotebookSettings() {
 
             {editing && (
               <div ref={editorRef}>
-                <NotebookEditor
+                <NoteEditor
                   key={editing.id ?? "new"}
                   draft={editing}
                   noteCount={notes.length}
+                  maxNotes={NOTEBOOK_MAX_NOTES}
+                  maxTopic={NOTEBOOK_MAX_TOPIC}
+                  maxBody={NOTEBOOK_MAX_BODY}
+                  text={t}
                   saving={saving}
                   error={formError}
                   onSave={save}
@@ -257,52 +261,12 @@ export function NotebookSettings() {
               </Empty>
             ) : (
               notes.length > 0 && (
-                <ul className="flex flex-col divide-y">
-                  {notes.map((note) => (
-                    <li key={note.id} className="flex items-start gap-3 py-4">
-                      <div className="flex min-w-0 flex-1 flex-col gap-1">
-                        <p className="text-body font-medium break-words">{note.topic}</p>
-                        <p className="line-clamp-3 text-body whitespace-pre-wrap break-words text-muted-foreground">
-                          {note.body}
-                        </p>
-                      </div>
-                      <div className="flex shrink-0 items-center gap-1">
-                        <Tooltip>
-                          <TooltipTrigger
-                            render={
-                              <Button
-                                type="button"
-                                variant="ghost"
-                                size="icon-sm"
-                                aria-label={`${t.edit}「${note.topic}」`}
-                                onClick={() => startEdit(note)}
-                              />
-                            }
-                          >
-                            <EditIcon />
-                          </TooltipTrigger>
-                          <TooltipContent>{t.edit}</TooltipContent>
-                        </Tooltip>
-                        <Tooltip>
-                          <TooltipTrigger
-                            render={
-                              <Button
-                                type="button"
-                                variant="ghost"
-                                size="icon-sm"
-                                aria-label={t.deleteLabel(note.topic)}
-                                onClick={() => setPendingDelete(note)}
-                              />
-                            }
-                          >
-                            <TrashIcon />
-                          </TooltipTrigger>
-                          <TooltipContent>{t.delete}</TooltipContent>
-                        </Tooltip>
-                      </div>
-                    </li>
-                  ))}
-                </ul>
+                <NoteList
+                  notes={notes}
+                  text={t}
+                  onEdit={startEdit}
+                  onDelete={setPendingDelete}
+                />
               )
             )}
           </>

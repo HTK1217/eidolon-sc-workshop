@@ -14,6 +14,7 @@ import { cn } from "@/lib/utils";
 import {
   AboutIcon,
   AppearanceIcon,
+  BulletinIcon,
   CyclesIcon,
   DataPackageIcon,
   MemoriesIcon,
@@ -33,6 +34,7 @@ const ICONS = {
   profile: ProfileIcon,
   memories: MemoriesIcon,
   notebook: NotebookIcon,
+  bulletin: BulletinIcon,
   stats: StatsIcon,
   call: PhoneIcon,
   "reach-outs": ReachOutsIcon,
