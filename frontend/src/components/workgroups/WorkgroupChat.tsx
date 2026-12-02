@@ -9,11 +9,11 @@ import { useDirectory, useWide } from "@/components/conversations/ConversationDi
 import { Bubble, BubbleContent } from "@/components/ui/bubble";
 import { Button } from "@/components/ui/button";
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty";
+import { Message, MessageContent, MessageHeader } from "@/components/ui/message";
 import { Spinner } from "@/components/ui/spinner";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { copy } from "@/i18n";
-import { formatTimestamp } from "@/lib/timestamp";
 import type { Character } from "@/lib/api";
 import {
   getWorkgroup,
@@ -212,7 +212,7 @@ export function WorkgroupChat({
         className={`min-h-0 flex-1 overflow-y-auto px-3 py-4 ${wallpaper === "bg-her-wall" ? "bg-her-wall" : "bg-muted/30"}`}
       >
         {failed && !group ? (
-          <div className="mx-auto w-full max-w-3xl">
+          <div className="w-full">
             <FailureNotice failure={{ message: t.loadFailed, signedOut: false }} />
           </div>
         ) : !group ? (
@@ -227,7 +227,7 @@ export function WorkgroupChat({
             </EmptyHeader>
           </Empty>
         ) : (
-          <div className="mx-auto flex w-full max-w-3xl flex-col gap-3">
+          <div className="flex w-full flex-col gap-1">
             {lineGroups(group.messages).map((line) => (
               <LineGroup key={line.messages[0].id} line={line} byId={byId} />
             ))}
@@ -235,14 +235,14 @@ export function WorkgroupChat({
           </div>
         )}
         {sendFailed && (
-          <div className="mx-auto mt-4 w-full max-w-3xl">
+          <div className="mt-4 w-full">
             <FailureNotice failure={{ message: t.sayFailed, signedOut: false }} />
           </div>
         )}
       </div>
 
       <div className="shrink-0 border-t px-3 py-2">
-        <div className="mx-auto flex w-full max-w-3xl items-end gap-2">
+        <div className="flex w-full items-end gap-2">
           <Textarea
             value={draft}
             onChange={(event) => setDraft(event.target.value)}
@@ -267,7 +267,7 @@ export function WorkgroupChat({
           </Button>
         </div>
         {(sending || group?.replying) && (
-          <p className="mx-auto mt-1 w-full max-w-3xl text-meta text-muted-foreground">
+          <p className="mt-1 w-full text-meta text-muted-foreground">
             {sending ? t.sending : t.replying}
           </p>
         )}
@@ -312,78 +312,91 @@ function lineGroups(messages: WorkgroupMessage[]): LineGroup[] {
 function LineGroup({ line, byId }: { line: LineGroup; byId: Map<string, Character> }) {
   const last = line.messages[line.messages.length - 1];
   const time = (
-    <time
-      dateTime={last.created_at}
-      className={`px-1 text-meta text-muted-foreground ${line.speaker === "user" ? "text-right" : ""}`}
-    >
-      {formatTimestamp(last.created_at, { format: "auto", now: new Date() })}
+    <time className="shrink-0 pb-0.5 text-meta text-muted-foreground tabular-nums">
+      {clock(last.created_at)}
     </time>
   );
 
   if (line.speaker === "user") {
     return (
-      <div className="flex flex-col items-end gap-1">
-        {line.messages.map((message, index) => (
-          <Bubble
-            key={message.id}
-            variant="producer"
-            align="end"
-            joinsPrevious={index > 0}
-            joinsNext={index < line.messages.length - 1}
-          >
-            <BubbleContent>
-              <p className="whitespace-pre-wrap text-body">{message.text}</p>
-            </BubbleContent>
-          </Bubble>
-        ))}
-        {time}
-      </div>
+      <Message align="end" className="mt-2">
+        <div className="flex min-w-0 flex-1 items-end justify-end gap-1.5">
+          {time}
+          <div className="flex flex-col items-end gap-1">
+            {line.messages.map((message, index) => (
+              <Bubble
+                key={message.id}
+                variant="producer"
+                align="end"
+                joinsPrevious={index > 0}
+                joinsNext={index < line.messages.length - 1}
+              >
+                <BubbleContent>
+                  <p className="whitespace-pre-wrap text-body">{message.text}</p>
+                </BubbleContent>
+              </Bubble>
+            ))}
+          </div>
+        </div>
+      </Message>
     );
   }
 
   const character = byId.get(line.speaker);
   return (
-    <div className="flex items-start gap-2">
+    <Message align="start" className="mt-2">
       <MarkedAvatar
         name={character?.name ?? last.name}
         src={character?.avatar_url ?? null}
         size="bubble"
       />
-      <div className="flex min-w-0 flex-col gap-1">
-        <span className="flex items-center gap-1.5 px-1 text-meta text-muted-foreground">
-          <span
-            aria-hidden
-            style={character ? herVars(character.color) : undefined}
-            className={
-              character
-                ? "size-1.5 shrink-0 rounded-full bg-her-mark"
-                : "size-1.5 shrink-0 rounded-full bg-muted-foreground"
-            }
-          />
-          <span className="font-medium text-foreground">{last.name}</span>
-        </span>
-        {line.messages.map((message, index) => (
-          <Bubble
-            key={message.id}
-            variant="her"
-            align="start"
-            joinsPrevious={index > 0}
-            joinsNext={index < line.messages.length - 1}
-          >
-            <BubbleContent>
-              <p className="whitespace-pre-wrap text-japanese-line">
-                <Ja>{message.text}</Ja>
-              </p>
-              {message.zh && (
-                <p className="whitespace-pre-wrap text-subtitle text-muted-foreground">
-                  {message.zh}
-                </p>
-              )}
-            </BubbleContent>
-          </Bubble>
-        ))}
-        {time}
-      </div>
-    </div>
+      <MessageContent className="gap-1">
+        <MessageHeader className="px-1">
+          <span className="flex items-center gap-1.5">
+            <span
+              aria-hidden
+              style={character ? herVars(character.color) : undefined}
+              className={
+                character
+                  ? "size-1.5 shrink-0 rounded-full bg-her-mark"
+                  : "size-1.5 shrink-0 rounded-full bg-muted-foreground"
+              }
+            />
+            <span className="font-medium text-foreground">{last.name}</span>
+          </span>
+        </MessageHeader>
+        <div className="flex min-w-0 items-end gap-1.5">
+          <div className="flex flex-col gap-1">
+            {line.messages.map((message, index) => (
+              <Bubble
+                key={message.id}
+                variant="her"
+                align="start"
+                joinsPrevious={index > 0}
+                joinsNext={index < line.messages.length - 1}
+              >
+                <BubbleContent>
+                  <p className="whitespace-pre-wrap text-japanese-line">
+                    <Ja>{message.text}</Ja>
+                  </p>
+                  {message.zh && (
+                    <p className="whitespace-pre-wrap text-subtitle text-muted-foreground">
+                      {message.zh}
+                    </p>
+                  )}
+                </BubbleContent>
+              </Bubble>
+            ))}
+          </div>
+          {time}
+        </div>
+      </MessageContent>
+    </Message>
   );
+}
+
+/** 气泡旁的时刻，写成 8:49（同一对一对话页，`ConversationView` 的 `clock`）。 */
+function clock(at: string): string {
+  const date = new Date(at);
+  return `${date.getHours()}:${String(date.getMinutes()).padStart(2, "0")}`;
 }
