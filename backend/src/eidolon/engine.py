@@ -148,6 +148,7 @@ from eidolon.judge import JudgeError
 from eidolon.letter_prompt import Earlier, letters_section, read_earlier
 from eidolon.llm import ChatLLM, ChatMessage, Reasoning, Tool, ToolCall, TurnLLMs
 from eidolon.memory import Memories, last_turn_query
+from eidolon.bulletin import Bulletin, bulletin_lines
 from eidolon.notebook import Notebook, notes_lines
 from eidolon.own_keys import OwnKeyFailed
 from eidolon.photos import CANNOT_SEND, NOT_RECEIVED, Eligibility, Photos, photo_turn
@@ -679,6 +680,7 @@ class ConversationEngine:
         photos: Photos | None = None,
         happenings: Happenings | None = None,
         notebook: Notebook | None = None,
+        bulletin: Bulletin | None = None,
     ) -> None:
         """Without `retrieval`, turns carry no story or character facts and find no
         memories. Each turn reads only the conversation's latest turns, as many as
@@ -706,6 +708,7 @@ class ConversationEngine:
         self._photos = photos
         self._happenings = happenings
         self._notebook = notebook
+        self._bulletin = bulletin
         self._her_now = her_now
         self._ended_listeners: list[Callable[[str, EndsFor], None]] = []
         self._cooled_listeners: list[Callable[[str, str, datetime], None]] = []
@@ -885,6 +888,12 @@ class ConversationEngine:
             if self._notebook is not None
             else []
         )
+        # The bulletin board is the same for every character, and opened the same way.
+        board = (
+            await self._bulletin.matching(conversation.user_id, text)
+            if self._bulletin is not None
+            else []
+        )
         prompt = self._prompt(
             character, world_prompt, producer_prompt(profile),
             chat_history(messages, turns),
@@ -898,6 +907,7 @@ class ConversationEngine:
                 *_letters_told(read.letters),
                 *([about_photo] if about_photo else []),
                 *notes_lines(notes),
+                *bulletin_lines(board),
             ],
             [p for p in (retrieved.memories_prompt, retrieved.prompt) if p],
             text, voiced_by,

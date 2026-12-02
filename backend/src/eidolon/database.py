@@ -62,6 +62,7 @@ USER_DATA = [
     ("cycles_off", "user_id = ?"),
     ("cycle_records", "user_id = ?"),
     ("job_notes", "user_id = ?"),
+    ("bulletin_notes", "user_id = ?"),
     ("data_package_imports", "user_id = ?"),
     ("invited_users", "user_id = ?"),
     ("sessions", "user_id = ?"),

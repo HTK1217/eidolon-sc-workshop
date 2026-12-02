@@ -70,6 +70,7 @@ from eidolon.image_generation import GENERATION_TIMEOUT, GPT_GENERATION_TIMEOUT
 from eidolon.live_config import LiveConfig, Reach
 from eidolon.memory import Memories
 from eidolon.job_templates import JobTemplates
+from eidolon.bulletin import Bulletin
 from eidolon.notebook import Notebook
 from eidolon.price_catalog import Catalog
 from eidolon.prices import Prices
@@ -130,7 +131,9 @@ class Backend:
     memories: Memories
     titles: Titles
     notebook: Notebook
-    """Names conversations after their third turn."""
+    """Every user's work notes, one notebook for each character."""
+    bulletin: Bulletin
+    """Every user's bulletin board, which all of their characters see."""
     job_templates: JobTemplates
     """The work templates each producer writes for themselves."""
     engine: ConversationEngine
@@ -469,6 +472,7 @@ def build(
     weathers = Weathers(clock, weather_transport)
     closers.append(weathers.aclose)
     notebook = Notebook(database)
+    bulletin = Bulletin(database)
     her_now = HerNow(
         characters, world, schedules, cycles, affinities,
         RecentMoments(database, clock, lambda: config.moments.enabled),
@@ -477,7 +481,7 @@ def build(
     engine = ConversationEngine(
         database, store, characters, gift_catalog, memories, titles, clock, her_now, retrieval,
         lambda: config.history_turns, world, affinities, config.affinity_judge(), photos,
-        happenings, notebook,
+        happenings, notebook, bulletin,
     )
     admissions = Admissions(
         usage, activity, own_keys, cooldown_until=affinities.cooldown_until
@@ -522,6 +526,7 @@ def build(
         memories=memories,
         titles=titles,
         notebook=notebook,
+        bulletin=bulletin,
         job_templates=job_templates,
         engine=engine,
         usage=usage,
