@@ -106,6 +106,7 @@ CREATE TABLE IF NOT EXISTS group_chats (
     max_lines INTEGER NOT NULL DEFAULT 12,
     topic_no INTEGER NOT NULL DEFAULT 0,
     next_auto_at TEXT,
+    stop_reason TEXT,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
 );
@@ -148,6 +149,7 @@ class Chat:
     max_lines: int
     topic_no: int
     next_auto_at: str | None
+    stop_reason: str | None
     created_at: str
 
 
@@ -210,7 +212,7 @@ class Groups:
     def _chats(self, db: sqlite3.Connection, user_id: str) -> list[Chat]:
         rows = db.execute(
             "SELECT id, user_id, name, auto_on, interval_s, max_lines, topic_no,"
-            " next_auto_at, created_at FROM group_chats WHERE user_id = ?"
+            " next_auto_at, created_at, stop_reason FROM group_chats WHERE user_id = ?"
             " ORDER BY created_at DESC, rowid DESC",
             (user_id,),
         ).fetchall()
@@ -253,7 +255,8 @@ class Groups:
     def _chat(self, db: sqlite3.Connection, user_id: str, group_id: str) -> Chat | None:
         row = db.execute(
             "SELECT id, user_id, name, auto_on, interval_s, max_lines, topic_no,"
-            " next_auto_at, created_at FROM group_chats WHERE id = ? AND user_id = ?",
+            " next_auto_at, created_at, stop_reason FROM group_chats"
+            " WHERE id = ? AND user_id = ?",
             (group_id, user_id),
         ).fetchone()
         return _chat(row) if row is not None else None
@@ -277,7 +280,9 @@ class Groups:
                 1 for line in lines
                 if line.topic_no == chat.topic_no and line.speaker != USER_SPEAKER
             ),
+            "replying": chat.id in self._busy,
             "next_auto_at": chat.next_auto_at,
+            "auto_stop_reason": chat.stop_reason,
             "created_at": chat.created_at,
             "members": [{"id": c.id, "name": c.name} for c in members],
             "messages": [asdict(line) for line in lines],
@@ -352,7 +357,7 @@ class Groups:
         now: datetime,
     ) -> bool:
         row = db.execute(
-            "SELECT name, auto_on, interval_s, max_lines, topic_no, next_auto_at"
+            "SELECT name, auto_on, interval_s, max_lines, topic_no, next_auto_at, stop_reason"
             " FROM group_chats WHERE id = ? AND user_id = ?",
             (group_id, user_id),
         ).fetchone()
@@ -362,16 +367,19 @@ class Groups:
         now_on = was_on if auto_on is None else auto_on
         topic_no = row[4]
         next_auto_at = row[5]
+        stop_reason = row[6]
         if auto_on is True and not was_on:
             topic_no += 1  # a fresh topic for the automatic talk
             next_auto_at = now.isoformat()
+            stop_reason = None
         elif auto_on is False:
             next_auto_at = None
+            stop_reason = "off"
         elif now_on and next_auto_at is None:
             next_auto_at = now.isoformat()
         db.execute(
             "UPDATE group_chats SET name = ?, auto_on = ?, interval_s = ?, max_lines = ?,"
-            " topic_no = ?, next_auto_at = ?, updated_at = ? WHERE id = ?",
+            " topic_no = ?, next_auto_at = ?, stop_reason = ?, updated_at = ? WHERE id = ?",
             (
                 row[0] if name is None else name,
                 int(now_on),
@@ -379,6 +387,7 @@ class Groups:
                 row[3] if max_lines is None else max_lines,
                 topic_no,
                 next_auto_at,
+                stop_reason,
                 now.isoformat(),
                 group_id,
             ),
@@ -439,16 +448,34 @@ class Groups:
         try:
             chat = await self._db.read(self._chat, user_id, group_id)
             if chat is None:
+                self._busy.discard(group_id)
                 return None
             now = self._clock()
             await self._db.write(_add_user_line, user_id, group_id, text, now, chat.auto_on)
             chat = await self._db.read(self._chat, user_id, group_id)
             if chat is None:
+                self._busy.discard(group_id)
                 return None
-            await self._answer_turn(user_id, await self._db.read(self._shown, chat))
+            state = await self._db.read(self._shown, chat)
+            # The user's line is kept and returned at once; her replies are written one by
+            # one in the background, so the page can show each as it comes.
+            task = asyncio.create_task(self._answer_later(user_id, group_id, state))
+            self._tasks[group_id] = task
+            task.add_done_callback(lambda done, gid=group_id: self._finished(gid, done))
             return await self.read(user_id, group_id)
-        finally:
+        except BaseException:
             self._busy.discard(group_id)
+            raise
+
+    async def _answer_later(self, user_id: str, group_id: str, state: dict) -> None:
+        """Have the chosen members answer, in the background; the group stays busy until
+        the last one has spoken, so nothing else starts meanwhile."""
+        try:
+            await self._answer_turn(user_id, state)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            log.exception("answering a group's turn failed")
 
     async def _answer_turn(self, user_id: str, state: dict) -> None:
         """Have 1–2 members answer the user's latest line, once each."""
@@ -456,7 +483,8 @@ class Groups:
             id=state["id"], user_id=user_id, name=state["name"],
             auto_on=state["auto_on"], interval_s=state["interval_s"],
             max_lines=state["max_lines"], topic_no=state["topic_no"],
-            next_auto_at=state["next_auto_at"], created_at=state["created_at"],
+            next_auto_at=state["next_auto_at"], stop_reason=state["auto_stop_reason"],
+            created_at=state["created_at"],
         )
         lines = state["messages"]
         members = await self._available(user_id, state["members"])
@@ -557,12 +585,12 @@ class Groups:
             lines = state["messages"]
             members = await self._available(chat.user_id, state["members"])
             if not members:
-                await self._stop_auto(group_id)
+                await self._stop_auto(group_id, "no_members")
                 return False
             said = [line for line in lines if line["speaker"] != USER_SPEAKER]
             topic_lines = sum(1 for line in said if line["topic_no"] == chat.topic_no)
             if topic_lines >= chat.max_lines:
-                await self._stop_auto(group_id)
+                await self._stop_auto(group_id, "max_lines")
                 return False
             latest = lines[-1]["text"] if lines else ""
             ending_due = (
@@ -571,11 +599,11 @@ class Groups:
             )
             scores, ended = await self._judged(members, lines, latest, ending=ending_due)
             if ended:
-                await self._stop_auto(group_id)
+                await self._stop_auto(group_id, "ended")
                 return False
             speaker = _auto_speaker(members, scores, lines, topic_lines)
             if speaker is None:
-                await self._stop_auto(group_id)
+                await self._stop_auto(group_id, "no_one")
                 return False
             roster = [entry["name"] for entry in state["members"]]
             line = await self._speak(chat.user_id, chat, speaker, lines, latest, roster)
@@ -588,7 +616,7 @@ class Groups:
                 *line, now,
             )
             if topic_lines + 1 >= chat.max_lines:
-                await self._stop_auto(group_id)
+                await self._stop_auto(group_id, "max_lines")
             else:
                 await self._schedule(chat, now)
             return True
@@ -598,7 +626,7 @@ class Groups:
     def _auto_chat(self, db: sqlite3.Connection, group_id: str) -> Chat | None:
         row = db.execute(
             "SELECT id, user_id, name, auto_on, interval_s, max_lines, topic_no,"
-            " next_auto_at, created_at FROM group_chats WHERE id = ?",
+            " next_auto_at, created_at, stop_reason FROM group_chats WHERE id = ?",
             (group_id,),
         ).fetchone()
         return _chat(row) if row is not None else None
@@ -613,13 +641,14 @@ class Groups:
             "UPDATE group_chats SET next_auto_at = ? WHERE id = ?", (at.isoformat(), group_id)
         )
 
-    async def _stop_auto(self, group_id: str) -> None:
-        await self._db.write(self._off, group_id)
+    async def _stop_auto(self, group_id: str, reason: str) -> None:
+        await self._db.write(self._off, group_id, reason)
 
-    def _off(self, db: sqlite3.Connection, group_id: str) -> None:
+    def _off(self, db: sqlite3.Connection, group_id: str, reason: str) -> None:
         db.execute(
-            "UPDATE group_chats SET auto_on = 0, next_auto_at = NULL WHERE id = ?",
-            (group_id,),
+            "UPDATE group_chats SET auto_on = 0, next_auto_at = NULL, stop_reason = ?"
+            " WHERE id = ?",
+            (reason, group_id),
         )
 
     # ---- one line, on the member's own sheet and notebook -------------------------------
@@ -772,6 +801,9 @@ class Groups:
 
 def _open(db: sqlite3.Connection) -> None:
     db.executescript(_SCHEMA)
+    # A group chat made before the stop reason existed: add it where it is not yet.
+    if "stop_reason" not in {row[1] for row in db.execute("PRAGMA table_info(group_chats)")}:
+        db.execute("ALTER TABLE group_chats ADD COLUMN stop_reason TEXT")
 
 
 def _chat(row: Sequence) -> Chat:
@@ -785,6 +817,7 @@ def _chat(row: Sequence) -> Chat:
         topic_no=int(row[6]),
         next_auto_at=row[7],
         created_at=row[8],
+        stop_reason=row[9],
     )
 
 
@@ -834,7 +867,8 @@ def _add_user_line(
         (now + timedelta(seconds=int(next_topic[1]))).isoformat() if auto_on else None
     )
     db.execute(
-        "UPDATE group_chats SET topic_no = ?, next_auto_at = ?, updated_at = ? WHERE id = ?",
+        "UPDATE group_chats SET topic_no = ?, next_auto_at = ?, stop_reason = NULL,"
+        " updated_at = ? WHERE id = ?",
         (topic_no, next_auto_at, now.isoformat(), group_id),
     )
     db.execute(

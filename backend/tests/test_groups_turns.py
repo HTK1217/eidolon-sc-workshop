@@ -1,6 +1,7 @@
 """工作群的回合：你一句，1–2 位成员各回一次就停；自动对话到上限、收尾或没人接话就停；
 每位成员用自己的人设和笔记本，公告板共用。"""
 
+import asyncio
 import sqlite3
 from datetime import UTC, datetime
 
@@ -36,6 +37,19 @@ def said(group: dict, speaker: str | None = None) -> list[dict]:
     ]
 
 
+async def wait_done(client: httpx.AsyncClient, group_id: str, timeout: float = 10) -> dict:
+    """Read the group until her replies are all written, the user's line having come back
+    at once."""
+    deadline = asyncio.get_running_loop().time() + timeout
+    while True:
+        group = (await client.get(f"/api/groups/{group_id}")).json()
+        if not group["replying"]:
+            return group
+        if asyncio.get_running_loop().time() > deadline:
+            raise AssertionError(f"她的回复一直没写完：{group['messages'][-3:]}")
+        await asyncio.sleep(0.02)
+
+
 async def test_two_members_each_answer_once_then_stop(
     make_client: ClientFactory,
 ) -> None:
@@ -50,7 +64,8 @@ async def test_two_members_each_answer_once_then_stop(
         f"/api/groups/{group['id']}/messages", json={"text": "明天录音的事"}
     )
     assert answered.status_code == 200, answered.text
-    detail = answered.json()
+    assert answered.json()["replying"] is True, "用户的话先回来，她们的话在后台写"
+    detail = await wait_done(client, group["id"])
     assert len(detail["messages"]) == 3, "你一句 + 她们各一句"
     assert [m["speaker"] for m in detail["messages"]].count("mano") == 1
     assert [m["speaker"] for m in detail["messages"]].count("kogane") == 1
@@ -78,7 +93,7 @@ async def test_a_third_member_is_left_out_when_not_relevant(
         f"/api/groups/{group['id']}/messages", json={"text": "明天录音的事"}
     )
     assert answered.status_code == 200, answered.text
-    speakers = [m["speaker"] for m in said(answered.json())]
+    speakers = [m["speaker"] for m in said(await wait_done(client, group["id"]))]
     assert len(speakers) == 2
     assert "idol3" not in speakers, "相关度低的第三个人不说话"
 
@@ -99,6 +114,7 @@ async def test_each_member_opens_her_own_notebook(
     assert saved.status_code == 200, saved.text
 
     await client.post(f"/api/groups/{group['id']}/messages", json={"text": "录音的事"})
+    await wait_done(client, group["id"])
 
     systems = [system_of(prompt) for prompt in llm.prompts]
     mano = [text for text in systems if MANO_SHEET in text]
@@ -120,6 +136,7 @@ async def test_the_bulletin_board_is_shared(make_client: ClientFactory) -> None:
     )
 
     await client.post(f"/api/groups/{group['id']}/messages", json={"text": "周六录音"})
+    await wait_done(client, group["id"])
 
     systems = [system_of(prompt) for prompt in llm.prompts]
     assert all("所有人十点到。" in text for text in systems), "公告板所有角色都看得到"
@@ -143,7 +160,7 @@ async def test_a_cooling_member_stays_quiet(
         f"/api/groups/{group['id']}/messages", json={"text": "在吗"}
     )
     assert answered.status_code == 200, answered.text
-    speakers = [m["speaker"] for m in said(answered.json())]
+    speakers = [m["speaker"] for m in said(await wait_done(client, group["id"]))]
     assert speakers == ["kogane"], "冷却中的成员不说话"
 
 
@@ -172,8 +189,31 @@ async def test_automatic_talk_stops_at_its_line_limit(
     assert added == 5, "到了每话题上限就停"
     detail = (await client.get(f"/api/groups/{group['id']}")).json()
     assert detail["auto_on"] is False
+    assert detail["auto_stop_reason"] == "max_lines"
     assert len(said(detail)) == 5
     assert detail["topic_lines"] == 5
+
+
+async def test_speaking_in_another_group_does_not_stop_this_groups_auto(
+    make_client: ClientFactory,
+) -> None:
+    llm = FakeLLM(*([["<ja>うん。</ja><zh>嗯。</zh>"]] * 10))
+    client = make_client(llm)
+    first = await make_group(client, interval_s=5, max_lines=10, auto_on=True)
+    second = await make_group(client, interval_s=5, max_lines=10, auto_on=True)
+    backend = backend_of(client)
+
+    assert await backend.groups.advance(first["id"]) is True
+    assert await backend.groups.advance(first["id"]) is True
+
+    # 在第二个群里说一句；第一个群的自动对话不该受影响。
+    await client.post(f"/api/groups/{second['id']}/messages", json={"text": "你好"})
+    await wait_done(client, second["id"])
+
+    still = (await client.get(f"/api/groups/{first['id']}")).json()
+    assert still["auto_on"] is True, "别的群说话不能把这一群的自动对话关掉"
+    assert await backend.groups.advance(first["id"]) is True
+    assert len(said((await client.get(f"/api/groups/{first['id']}")).json())) == 3
 
 
 async def test_no_one_says_three_lines_in_a_row(make_client: ClientFactory) -> None:
@@ -206,6 +246,7 @@ async def test_the_judge_model_ends_a_topic_that_has_wound_down(
 
     detail = (await client.get(f"/api/groups/{group['id']}")).json()
     assert detail["auto_on"] is False
+    assert detail["auto_stop_reason"] == "ended"
     assert len(said(detail)) == 6, "第 6 句之后问一次判断模型，它说收尾就停"
     assert any(kind == "check" for _, kind in clients.judge.asked)
 

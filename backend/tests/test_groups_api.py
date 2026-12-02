@@ -78,6 +78,7 @@ async def test_groups_api_smoke(make_client: ClientFactory) -> None:
     off = await client.patch(f"/api/groups/{group_id}", json={"auto_on": False})
     assert off.json()["auto_on"] is False
     assert off.json()["next_auto_at"] is None
+    assert off.json()["auto_stop_reason"] == "off"
 
     bad_interval = await client.patch(f"/api/groups/{group_id}", json={"interval_s": 4})
     assert bad_interval.status_code == 400, bad_interval.text
