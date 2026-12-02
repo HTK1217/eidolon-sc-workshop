@@ -1,0 +1,119 @@
+// 工作群（阶段 3）：群列表、建群、群详情、改设置（名字、成员、自动对话、间隔、每话题上限）、
+// 用户发言和解散。数据和一对一的对话完全分开，走 /api/groups。
+
+import { api, json } from "@/lib/api";
+
+/** One character in a group, as the group API names her. */
+export type WorkgroupMember = { id: string; name: string };
+
+/** One line of a group: the user's own Chinese, or her Japanese with its subtitle. */
+export type WorkgroupMessage = {
+  id: number;
+  /** The character's id, or `"user"`. */
+  speaker: string;
+  /** Her name, or `"你"` for the user. */
+  name: string;
+  text: string;
+  zh: string;
+  /** Which topic this line belongs to; a new topic starts when the user speaks or auto talk starts. */
+  topic_no: number;
+  created_at: string;
+};
+
+/** A group as the left list shows it. */
+export type WorkgroupSummary = {
+  id: string;
+  name: string;
+  auto_on: boolean;
+  interval_s: number;
+  max_lines: number;
+  created_at: string;
+  members: WorkgroupMember[];
+  /** The latest line, or null before anyone said anything. */
+  preview: WorkgroupMessage | null;
+  last_message_at: string | null;
+};
+
+/** One group with its settings and its whole history. */
+export type WorkgroupDetail = WorkgroupSummary & {
+  topic_no: number;
+  /** How many lines of hers the current topic has. */
+  topic_lines: number;
+  next_auto_at: string | null;
+  messages: WorkgroupMessage[];
+};
+
+/** What one may change about a group; only what is given is changed. */
+export type WorkgroupChanges = {
+  name?: string;
+  character_ids?: string[];
+  auto_on?: boolean;
+  interval_s?: number;
+  max_lines?: number;
+};
+
+export async function listWorkgroups(): Promise<WorkgroupSummary[]> {
+  return json(await api("/api/groups"));
+}
+
+export async function createWorkgroup(
+  name: string,
+  characterIds: string[],
+): Promise<WorkgroupDetail> {
+  return json(
+    await api("/api/groups", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name, character_ids: characterIds }),
+    }),
+  );
+}
+
+export async function getWorkgroup(groupId: string): Promise<WorkgroupDetail> {
+  return json(await api(`/api/groups/${encodeURIComponent(groupId)}`));
+}
+
+export async function updateWorkgroup(
+  groupId: string,
+  changes: WorkgroupChanges,
+): Promise<WorkgroupDetail> {
+  return json(
+    await api(`/api/groups/${encodeURIComponent(groupId)}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(changes),
+    }),
+  );
+}
+
+/** The user says a line; 1–2 members answer it before the response comes back. */
+export async function sayInWorkgroup(
+  groupId: string,
+  text: string,
+): Promise<WorkgroupDetail> {
+  return json(
+    await api(`/api/groups/${encodeURIComponent(groupId)}/messages`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ text }),
+    }),
+  );
+}
+
+export async function dissolveWorkgroup(groupId: string): Promise<void> {
+  await api(`/api/groups/${encodeURIComponent(groupId)}`, { method: "DELETE" });
+}
+
+/** The current topic's lines of hers, as the automatic talk's counter shows them. */
+export function topicLineCount(group: Pick<WorkgroupDetail, "messages" | "topic_no">): number {
+  return group.messages.filter(
+    (message) => message.speaker !== "user" && message.topic_no === group.topic_no,
+  ).length;
+}
+
+/** The last line as the list shows it: her subtitle if she has one, else her words. */
+export function previewText(message: WorkgroupMessage | null): string {
+  if (!message) return "";
+  if (message.speaker === "user") return `你：${message.text}`;
+  return `${message.name}：${message.zh || message.text}`;
+}

@@ -11,10 +11,18 @@ import { hasUnseen } from "@/lib/conversationList";
 import { currentNavItem, FIRST_LEVEL, isTyping, navDestination, navDots, navItems, type NavItem } from "@/lib/navShell";
 import { REPOSITORY_URL } from "@/lib/repository";
 import { cn } from "@/lib/utils";
-import { ConversationsIcon, GitHubIcon, MomentsIcon, PlayIcon, SettingsIcon } from "@/theme/icons";
+import {
+  ConversationsIcon,
+  GitHubIcon,
+  MomentsIcon,
+  PlayIcon,
+  SettingsIcon,
+  WorkgroupsIcon,
+} from "@/theme/icons";
 
 const ICONS: Record<NavItem, typeof SettingsIcon> = {
   conversations: ConversationsIcon,
+  workgroups: WorkgroupsIcon,
   moments: MomentsIcon,
   play: PlayIcon,
   settings: SettingsIcon,
@@ -28,7 +36,7 @@ const DOTTED: Partial<Record<NavItem, string>> = {
 };
 
 /**
- * 导航栏（电脑）：最左一条 72px，右边一条细线，不能收起；对话、朋友圈、玩法、设置从上往下（账号里没有朋友圈时没有这一项），GitHub 仓库链接在最底下
+ * 导航栏（电脑）：最左一条 72px，右边一条细线，不能收起；对话、工作群、朋友圈、玩法、设置从上往下（账号里没有朋友圈时没有这一项），GitHub 仓库链接在最底下
  * （DESIGN.md「Layout」）。窄屏由 CSS 藏起来，换成 dock。通话层只盖住它右边，展开时它照样能点（见 NavLinks）。
  */
 export function NavRail() {
