@@ -644,8 +644,11 @@ def create_app(backend: Backend) -> FastAPI:
             raise HTTPException(404, "记忆不存在")
 
     @app.delete("/api/memories", status_code=204)
-    async def clear_memories(user_id: UserId) -> None:
-        await memory.clear(user_id)
+    async def clear_memories(
+        user_id: UserId, owner_character_id: str | None = None
+    ) -> None:
+        """Forget every memory, or only those of one character, if named."""
+        await memory.clear(user_id, owner_character_id)
 
     @app.post("/api/conversations", status_code=201)
     async def create_conversation(body: NewConversation, user_id: UserId) -> dict:

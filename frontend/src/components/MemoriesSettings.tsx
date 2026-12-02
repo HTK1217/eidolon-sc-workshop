@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 import { FailureNotice } from "@/components/app/FailureNotice";
 import { MarkedAvatar } from "@/components/app/MarkedAvatar";
@@ -29,19 +29,28 @@ import {
   clearMemories,
   deleteMemory,
   listMemories,
+  type Character,
   type Memory,
 } from "@/lib/api";
 import { toFailure, type Failure } from "@/lib/failure";
-import { sourceCharacter, supersededMark } from "@/lib/memories";
+import { heardFromName, supersededMark } from "@/lib/memories";
 import { cn } from "@/lib/utils";
 import { TrashIcon } from "@/theme/icons";
 
 const t = copy.memories;
 
+type MemoryBook = {
+  id: string;
+  name: string;
+  character: Character | null;
+  memories: Memory[];
+};
+
 /**
- * 设置「记忆」：所有角色共用的、关于用户的记忆，只能删，不能改。每条都标出来源角色；被取代的原地列出，淡一些并标出来。
- * 记忆是一行一行的列表（细分隔线，不套卡片）；删除一条、清空全部都要先确认，执行键是挂断红（DESIGN.md「Buttons」）。
- * 「清空」在二级页首的末端。条数一变就告诉设置的 layout，一级「记忆」的摘要跟着变。
+ * 设置「记忆」：按角色分组，每组是那位角色自己记得的事，只能删，不能改。每条标出「亲口」
+ * 或「听说自谁」；被取代的原地列出，淡一些并标出来。删除一条、清空这一本、全部清空都要先确认，
+ * 执行键是挂断红（DESIGN.md「Buttons」）。「全部清空」在二级页首的末端；「清空这一本」在每组的
+ * 头上。条数一变就告诉设置的 layout，一级「记忆」的摘要跟着变。
  */
 export function MemoriesSettings() {
   const [memories, setMemories] = useState<Memory[] | null>(null);
@@ -50,12 +59,15 @@ export function MemoriesSettings() {
   // 要删的那条。确认框关上时只把 confirmingDelete 置成 false，pendingDelete 留着，关闭动画里的文字不会闪成空白。
   const [pendingDelete, setPendingDelete] = useState<Memory | null>(null);
   const [confirmingDelete, setConfirmingDelete] = useState(false);
-  const [confirmingClear, setConfirmingClear] = useState(false);
-  const [clearing, setClearing] = useState(false);
+  const [pendingClearBook, setPendingClearBook] = useState<MemoryBook | null>(null);
+  const [confirmingClearBook, setConfirmingClearBook] = useState(false);
+  const [clearingBook, setClearingBook] = useState<string | null>(null);
+  const [confirmingClearAll, setConfirmingClearAll] = useState(false);
+  const [clearingAll, setClearingAll] = useState(false);
   // 只用最后一次重新取到的列表：连着删几条时，先发出的那次晚到，会把后删的又列出来。
   const refetches = useRef(0);
   const { memoryCountChanged } = useSettingsValues();
-  // 只用来给来源角色配头像；还没载入时照样列出记忆。
+  // 只用来给记住记忆的角色配头像；还没载入时照样列出记忆。
   const characters = useDirectory().characters ?? [];
 
   useEffect(() => {
@@ -66,6 +78,30 @@ export function MemoriesSettings() {
   useEffect(() => {
     if (count !== undefined) memoryCountChanged(count);
   }, [count, memoryCountChanged]);
+
+  const books = useMemo(() => {
+    const byOwner = new Map<string, Memory[]>();
+    for (const memory of memories ?? []) {
+      const list = byOwner.get(memory.owner_character_id) ?? [];
+      list.push(memory);
+      byOwner.set(memory.owner_character_id, list);
+    }
+    // 配置里的角色顺序就是分组的顺序；已经不在配置里的角色排在最后。
+    const ids = characters.map((character) => character.id).filter((id) => byOwner.has(id));
+    for (const id of byOwner.keys()) {
+      if (!ids.includes(id)) ids.push(id);
+    }
+    return ids.map((id): MemoryBook => {
+      const list = byOwner.get(id) ?? [];
+      const character = characters.find((c) => c.id === id) ?? null;
+      return {
+        id,
+        name: character?.name ?? list[0]?.owner_character_name ?? t.goneCharacter,
+        character,
+        memories: list,
+      };
+    });
+  }, [memories, characters]);
 
   const forget = (id: number) => setMemories((list) => list?.filter((m) => m.id !== id) ?? null);
 
@@ -97,18 +133,33 @@ export function MemoriesSettings() {
     }
   }
 
-  async function clear() {
-    setClearing(true);
+  async function clearBook(book: MemoryBook) {
+    setClearingBook(book.id);
+    setFailure(null);
+    try {
+      await clearMemories(book.id);
+      setMemories((list) => list?.filter((m) => m.owner_character_id !== book.id) ?? null);
+      setConfirmingClearBook(false);
+    } catch (e) {
+      setFailure(toFailure(e));
+      setConfirmingClearBook(false);
+    } finally {
+      setClearingBook(null);
+    }
+  }
+
+  async function clearAll() {
+    setClearingAll(true);
     setFailure(null);
     try {
       await clearMemories();
       setMemories([]);
-      setConfirmingClear(false);
+      setConfirmingClearAll(false);
     } catch (e) {
       setFailure(toFailure(e));
-      setConfirmingClear(false);
+      setConfirmingClearAll(false);
     } finally {
-      setClearing(false);
+      setClearingAll(false);
     }
   }
 
@@ -119,8 +170,13 @@ export function MemoriesSettings() {
       category="memories"
       end={
         hasMemories && (
-          <Button variant="ghost" size="sm" onClick={() => setConfirmingClear(true)} disabled={clearing}>
-            {t.clear}
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={() => setConfirmingClearAll(true)}
+            disabled={clearingAll || clearingBook !== null}
+          >
+            {t.clearAll}
           </Button>
         )
       }
@@ -139,47 +195,77 @@ export function MemoriesSettings() {
             </EmptyHeader>
           </Empty>
         ) : (
-          <ul className="flex flex-col divide-y">
-            {memories.map((memory) => {
-              const source = sourceCharacter(memory, characters);
-              const name = memory.source_character_name ?? t.goneCharacter;
-              const created = new Date(memory.created_at);
-              const mark = supersededMark(memory);
-              const busy = deleting.has(memory.id);
-              return (
-                <li key={memory.id} className="flex items-start gap-3 py-4">
-                  <div className="pt-0.5">
-                    <MarkedAvatar name={name} src={source?.avatar_url} size="sm" />
+          <div className="flex flex-col">
+            {books.map((book) => (
+              <section key={book.id} className="flex flex-col gap-1 border-t py-6 first:pt-2">
+                <div className="flex items-center gap-3 pb-2">
+                  <MarkedAvatar name={book.name} src={book.character?.avatar_url} size="sm" />
+                  <div className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-2">
+                    <h2 className="text-title truncate">{book.name}</h2>
+                    <span className="text-subtitle text-muted-foreground">
+                      {t.bookCount(book.memories.length)}
+                    </span>
                   </div>
-                  <div className="flex min-w-0 flex-1 flex-col gap-1">
-                    <p className={cn("text-body break-words", mark && "text-muted-foreground")}>{memory.text}</p>
-                    <div className="flex flex-wrap items-center gap-2">
-                      {mark && <Badge variant="secondary">{mark}</Badge>}
-                      <span className="text-subtitle text-muted-foreground">
-                        {t.toldTo(name)} · {t.date(created.getFullYear(), created.getMonth() + 1, created.getDate())}
-                      </span>
-                    </div>
-                  </div>
-                  <Tooltip>
-                    <TooltipTrigger
-                      render={
-                        <Button
-                          variant="ghost"
-                          size="icon-sm"
-                          aria-label={t.removeLabel(memory.text)}
-                          disabled={busy || clearing}
-                          onClick={() => askToRemove(memory)}
-                        />
-                      }
-                    >
-                      {busy ? <Spinner /> : <TrashIcon />}
-                    </TooltipTrigger>
-                    <TooltipContent>{t.remove}</TooltipContent>
-                  </Tooltip>
-                </li>
-              );
-            })}
-          </ul>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    disabled={clearingBook !== null || deleting.size > 0}
+                    onClick={() => {
+                      setPendingClearBook(book);
+                      setConfirmingClearBook(true);
+                    }}
+                  >
+                    {clearingBook === book.id && <Spinner data-icon="inline-start" />}
+                    {t.clearBook}
+                  </Button>
+                </div>
+                <ul className="flex flex-col divide-y">
+                  {book.memories.map((memory) => {
+                    const heard = heardFromName(memory);
+                    const created = new Date(memory.created_at);
+                    const mark = supersededMark(memory);
+                    const busy = deleting.has(memory.id);
+                    return (
+                      <li key={memory.id} className="flex items-start gap-3 py-4">
+                        <div className="flex min-w-0 flex-1 flex-col gap-1">
+                          <p className={cn("text-body break-words", mark && "text-muted-foreground")}>
+                            {memory.text}
+                          </p>
+                          <div className="flex flex-wrap items-center gap-2">
+                            {mark && <Badge variant="secondary">{mark}</Badge>}
+                            {heard ? (
+                              <Badge variant="outline">{t.heardFrom(heard)}</Badge>
+                            ) : (
+                              <Badge variant="secondary">{t.told}</Badge>
+                            )}
+                            <span className="text-subtitle text-muted-foreground">
+                              {t.date(created.getFullYear(), created.getMonth() + 1, created.getDate())}
+                            </span>
+                          </div>
+                        </div>
+                        <Tooltip>
+                          <TooltipTrigger
+                            render={
+                              <Button
+                                variant="ghost"
+                                size="icon-sm"
+                                aria-label={t.removeLabel(memory.text)}
+                                disabled={busy || clearingAll || clearingBook !== null}
+                                onClick={() => askToRemove(memory)}
+                              />
+                            }
+                          >
+                            {busy ? <Spinner /> : <TrashIcon />}
+                          </TooltipTrigger>
+                          <TooltipContent>{t.remove}</TooltipContent>
+                        </Tooltip>
+                      </li>
+                    );
+                  })}
+                </ul>
+              </section>
+            ))}
+          </div>
         )}
       </div>
 
@@ -200,17 +286,46 @@ export function MemoriesSettings() {
         </AlertDialogContent>
       </AlertDialog>
 
-      <AlertDialog open={confirmingClear} onOpenChange={(open) => !clearing && setConfirmingClear(open)}>
+      <AlertDialog
+        open={confirmingClearBook}
+        onOpenChange={(open) => clearingBook === null && setConfirmingClearBook(open)}
+      >
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>{t.clearTitle}</AlertDialogTitle>
-            <AlertDialogDescription>{t.clearDescription(memories?.length ?? 0)}</AlertDialogDescription>
+            <AlertDialogTitle>
+              {pendingClearBook ? t.clearBookTitle(pendingClearBook.name) : ""}
+            </AlertDialogTitle>
+            <AlertDialogDescription>
+              {pendingClearBook
+                ? t.clearBookDescription(pendingClearBook.name, pendingClearBook.memories.length)
+                : ""}
+            </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel disabled={clearing}>{copy.common.cancel}</AlertDialogCancel>
-            <AlertDialogAction variant="destructive" disabled={clearing} onClick={clear}>
-              {clearing && <Spinner data-icon="inline-start" />}
-              {t.clearConfirm}
+            <AlertDialogCancel disabled={clearingBook !== null}>{copy.common.cancel}</AlertDialogCancel>
+            <AlertDialogAction
+              variant="destructive"
+              disabled={clearingBook !== null}
+              onClick={() => pendingClearBook && clearBook(pendingClearBook)}
+            >
+              {clearingBook !== null && <Spinner data-icon="inline-start" />}
+              {t.clearBookConfirm}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
+      <AlertDialog open={confirmingClearAll} onOpenChange={(open) => !clearingAll && setConfirmingClearAll(open)}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>{t.clearAllTitle}</AlertDialogTitle>
+            <AlertDialogDescription>{t.clearAllDescription(memories?.length ?? 0)}</AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={clearingAll}>{copy.common.cancel}</AlertDialogCancel>
+            <AlertDialogAction variant="destructive" disabled={clearingAll} onClick={clearAll}>
+              {clearingAll && <Spinner data-icon="inline-start" />}
+              {t.clearAllConfirm}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>

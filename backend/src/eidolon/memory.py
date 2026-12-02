@@ -408,12 +408,12 @@ class Memories:
         await self._settle(user_id)
         return await self._db.write(_delete, user_id, memory_id)
 
-    async def clear(self, user_id: str) -> None:
-        """Forget all of the user's memories, including those their turns so far are still
-        writing down."""
+    async def clear(self, user_id: str, owner_character_id: str | None = None) -> None:
+        """Forget all of the user's memories, or only those `owner_character_id` remembers,
+        including those their turns so far are still writing down."""
         self._clearings[user_id] = self._clearings.get(user_id, 0) + 1
         await self._settle(user_id)
-        await self._db.write(_clear, user_id)
+        await self._db.write(_clear, user_id, owner_character_id)
 
     async def forget(self, user_id: str) -> None:
         """Drop whatever the user's turns so far are still writing down, before the user
@@ -945,9 +945,22 @@ def _delete(db: sqlite3.Connection, user_id: str, memory_id: int) -> bool:
     return True
 
 
-def _clear(db: sqlite3.Connection, user_id: str) -> None:
-    db.execute("DELETE FROM memories WHERE user_id = ?", (user_id,))
-    db.execute("DELETE FROM memory_vectors WHERE user_id = ?", (user_id,))
+def _clear(
+    db: sqlite3.Connection, user_id: str, owner_character_id: str | None = None
+) -> None:
+    if owner_character_id is None:
+        db.execute("DELETE FROM memories WHERE user_id = ?", (user_id,))
+        db.execute("DELETE FROM memory_vectors WHERE user_id = ?", (user_id,))
+        return
+    db.execute(
+        "DELETE FROM memory_vectors WHERE user_id = ? AND memory_id IN"
+        " (SELECT id FROM memories WHERE user_id = ? AND owner_character_id = ?)",
+        (user_id, user_id, owner_character_id),
+    )
+    db.execute(
+        "DELETE FROM memories WHERE user_id = ? AND owner_character_id = ?",
+        (user_id, owner_character_id),
+    )
 
 
 def _unembedded(

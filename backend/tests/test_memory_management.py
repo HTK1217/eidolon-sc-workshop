@@ -102,6 +102,25 @@ async def test_without_memory_there_is_nothing_to_list(make_client: ClientFactor
     assert (await client.delete("/api/memories")).status_code == 204
 
 
+async def test_clearing_one_characters_book_leaves_the_others(
+    make_client: ClientFactory,
+):
+    client = memory_client(make_client, FakeLLM(REPLY, REPLY), CAT, TRIP)
+    await turn(client, await start_conversation(client, "mano"), "我家的猫叫小白哦")
+    await turn(client, await start_conversation(client, "kogane"), "下周六我要去北海道出差")
+
+    res = await client.delete(
+        "/api/memories", params={"owner_character_id": "mano"}
+    )
+
+    assert res.status_code == 204
+    assert [(m["text"], m["owner_character_id"]) for m in await memories(client)] == [
+        (TRIP, "kogane")
+    ]
+    assert (await client.delete("/api/memories")).status_code == 204
+    assert await memories(client) == []
+
+
 async def test_superseded_memories_are_listed_as_such_until_what_superseded_them_goes(
     make_client: ClientFactory,
 ):

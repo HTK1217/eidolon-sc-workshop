@@ -261,13 +261,21 @@ export type City = {
 /** The producer's birthday: month and day only, no year. */
 export type Birthday = { month: number; day: number };
 
-/** Something a character remembers about the user, with the character it was told to;
- * the name is null for a character no longer configured. */
+/** Something a character remembers about the user, and whether she was told it or heard it
+ * from someone; the names are null for a character no longer configured. */
 export type Memory = {
   id: number;
   text: string;
+  /** 记住这件事的角色；只有她的这一本里有它。 */
+  owner_character_id: string;
+  owner_character_name: string | null;
+  /** 最初告诉她的角色（传话链的起点），只在内部追溯。 */
   source_character_id: string;
   source_character_name: string | null;
+  learned_via: "told" | "relay";
+  heard_from_character_id: string | null;
+  heard_from_character_name: string | null;
+  relay_depth: number;
   created_at: string;
   /** 已被后来的记忆取代：角色不会再想起，删掉取代它的那条就恢复（ADR-0014）。 */
   superseded: boolean;
@@ -981,8 +989,12 @@ export async function deleteMemory(id: number): Promise<void> {
   await expectNoContent(await api(`/api/memories/${id}`, { method: "DELETE" }));
 }
 
-export async function clearMemories(): Promise<void> {
-  await expectNoContent(await api("/api/memories", { method: "DELETE" }));
+/** Forgets every memory, or only those of one character, if named. */
+export async function clearMemories(ownerCharacterId?: string): Promise<void> {
+  const query = ownerCharacterId
+    ? `?owner_character_id=${encodeURIComponent(ownerCharacterId)}`
+    : "";
+  await expectNoContent(await api(`/api/memories${query}`, { method: "DELETE" }));
 }
 
 /** Checks a response that carries no body. */
