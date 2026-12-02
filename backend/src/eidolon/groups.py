@@ -17,12 +17,19 @@
 """
 
 import asyncio
+import base64
+import binascii
+import io
 import logging
+import re
 import secrets
 import sqlite3
 from collections.abc import Sequence
 from dataclasses import asdict, dataclass
 from datetime import datetime, timedelta
+from urllib.parse import quote
+
+from PIL import Image, ImageOps, UnidentifiedImageError
 
 from eidolon.affinity import Affinities, Status, tier_prompt
 from eidolon.bulletin import Bulletin, bulletin_lines
@@ -74,6 +81,19 @@ MAX_INPUT = 2000
 MAX_LINE = 220
 """A line of hers longer than this is cut: the model is told to keep it short."""
 
+MAX_ICON_BYTES = 2 * 1024 * 1024
+"""The largest group icon the user may upload."""
+MAX_ICON_PIXELS = 16_000_000
+"""The most pixels an icon may have, so that a small file cannot unpack into a huge one."""
+ICON_SIDE = 256
+"""How many pixels the kept icon's longer side has at most."""
+
+_COLOR = re.compile(r"#(?:[0-9a-fA-F]{6})")
+"""What a background colour is written as."""
+
+_ICON_DATA = re.compile(r"data:image/(?:png|jpeg|webp);base64,(.+)", re.S)
+"""How the browser sends an icon: a data URL of one of the three picture types."""
+
 RECENT_LINES = 10
 """How many of the latest lines a speaker is shown."""
 
@@ -107,7 +127,13 @@ CREATE TABLE IF NOT EXISTS group_chats (
     topic_no INTEGER NOT NULL DEFAULT 0,
     next_auto_at TEXT,
     stop_reason TEXT,
+    background_color TEXT,
     created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS group_icons (
+    group_id TEXT PRIMARY KEY REFERENCES group_chats(id) ON DELETE CASCADE,
+    image BLOB NOT NULL,
     updated_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS group_chats_by_user ON group_chats (user_id, created_at);
@@ -150,6 +176,7 @@ class Chat:
     topic_no: int
     next_auto_at: str | None
     stop_reason: str | None
+    background_color: str | None
     created_at: str
 
 
@@ -212,8 +239,8 @@ class Groups:
     def _chats(self, db: sqlite3.Connection, user_id: str) -> list[Chat]:
         rows = db.execute(
             "SELECT id, user_id, name, auto_on, interval_s, max_lines, topic_no,"
-            " next_auto_at, created_at, stop_reason FROM group_chats WHERE user_id = ?"
-            " ORDER BY created_at DESC, rowid DESC",
+            " next_auto_at, created_at, stop_reason, background_color FROM group_chats"
+            " WHERE user_id = ? ORDER BY created_at DESC, rowid DESC",
             (user_id,),
         ).fetchall()
         return [_chat(row) for row in rows]
@@ -236,6 +263,8 @@ class Groups:
                     "interval_s": chat.interval_s,
                     "max_lines": chat.max_lines,
                     "created_at": chat.created_at,
+                    "background_color": chat.background_color,
+                    "icon_url": _icon_url(db, chat.id),
                     "members": [{"id": c.id, "name": c.name} for c in members],
                     "preview": asdict(last) if last is not None else None,
                     "last_message_at": last.created_at if last else None,
@@ -255,7 +284,7 @@ class Groups:
     def _chat(self, db: sqlite3.Connection, user_id: str, group_id: str) -> Chat | None:
         row = db.execute(
             "SELECT id, user_id, name, auto_on, interval_s, max_lines, topic_no,"
-            " next_auto_at, created_at, stop_reason FROM group_chats"
+            " next_auto_at, created_at, stop_reason, background_color FROM group_chats"
             " WHERE id = ? AND user_id = ?",
             (group_id, user_id),
         ).fetchone()
@@ -283,6 +312,8 @@ class Groups:
             "replying": chat.id in self._busy,
             "next_auto_at": chat.next_auto_at,
             "auto_stop_reason": chat.stop_reason,
+            "background_color": chat.background_color,
+            "icon_url": _icon_url(db, chat.id),
             "created_at": chat.created_at,
             "members": [{"id": c.id, "name": c.name} for c in members],
             "messages": [asdict(line) for line in lines],
@@ -330,6 +361,8 @@ class Groups:
         auto_on: bool | None = None,
         interval_s: int | None = None,
         max_lines: int | None = None,
+        background_color: str | None = None,
+        reset_background: bool = False,
     ) -> bool:
         """Change what is given; False when the group is not the user's. Turning the
         automatic talk on starts a new topic and has it speak at once."""
@@ -339,9 +372,11 @@ class Groups:
             raise GroupError(f"间隔要在 {MIN_INTERVAL} 到 {MAX_INTERVAL} 秒之间")
         if max_lines is not None and not MIN_MAX_LINES <= max_lines <= MAX_MAX_LINES:
             raise GroupError(f"每话题句数上限要在 {MIN_MAX_LINES} 到 {MAX_MAX_LINES} 句之间")
+        colour = _clean_color(background_color) if background_color is not None else None
         now = self._clock()
         return await self._db.write(
-            self._update, user_id, group_id, cleaned, chosen, auto_on, interval_s, max_lines, now
+            self._update, user_id, group_id, cleaned, chosen, auto_on, interval_s, max_lines,
+            colour, reset_background, now,
         )
 
     def _update(
@@ -354,11 +389,13 @@ class Groups:
         auto_on: bool | None,
         interval_s: int | None,
         max_lines: int | None,
+        background_color: str | None,
+        reset_background: bool,
         now: datetime,
     ) -> bool:
         row = db.execute(
-            "SELECT name, auto_on, interval_s, max_lines, topic_no, next_auto_at, stop_reason"
-            " FROM group_chats WHERE id = ? AND user_id = ?",
+            "SELECT name, auto_on, interval_s, max_lines, topic_no, next_auto_at, stop_reason,"
+            " background_color FROM group_chats WHERE id = ? AND user_id = ?",
             (group_id, user_id),
         ).fetchone()
         if row is None:
@@ -368,6 +405,9 @@ class Groups:
         topic_no = row[4]
         next_auto_at = row[5]
         stop_reason = row[6]
+        colour = None if reset_background else (
+            row[7] if background_color is None else background_color
+        )
         if auto_on is True and not was_on:
             topic_no += 1  # a fresh topic for the automatic talk
             next_auto_at = now.isoformat()
@@ -379,7 +419,8 @@ class Groups:
             next_auto_at = now.isoformat()
         db.execute(
             "UPDATE group_chats SET name = ?, auto_on = ?, interval_s = ?, max_lines = ?,"
-            " topic_no = ?, next_auto_at = ?, stop_reason = ?, updated_at = ? WHERE id = ?",
+            " topic_no = ?, next_auto_at = ?, stop_reason = ?, background_color = ?,"
+            " updated_at = ? WHERE id = ?",
             (
                 row[0] if name is None else name,
                 int(now_on),
@@ -388,6 +429,7 @@ class Groups:
                 topic_no,
                 next_auto_at,
                 stop_reason,
+                colour,
                 now.isoformat(),
                 group_id,
             ),
@@ -415,8 +457,67 @@ class Groups:
             return False
         db.execute("DELETE FROM group_messages WHERE group_id = ?", (group_id,))
         db.execute("DELETE FROM group_members WHERE group_id = ?", (group_id,))
+        db.execute("DELETE FROM group_icons WHERE group_id = ?", (group_id,))
         db.execute("DELETE FROM group_chats WHERE id = ?", (group_id,))
         return True
+
+    async def set_icon(self, user_id: str, group_id: str, upload: bytes) -> bool:
+        """Keep `upload` as the group's icon; False when the group is not the user's."""
+        if len(upload) > MAX_ICON_BYTES:
+            raise GroupError("图标太大了，换一张小一点的")
+        image = await asyncio.to_thread(kept_as_icon, upload)
+        now = self._clock()
+        return await self._db.write(
+            self._write_icon, user_id, group_id, image, now.isoformat()
+        )
+
+    def _write_icon(
+        self,
+        db: sqlite3.Connection,
+        user_id: str,
+        group_id: str,
+        image: bytes,
+        now: str,
+    ) -> bool:
+        kept = db.execute(
+            "SELECT 1 FROM group_chats WHERE id = ? AND user_id = ?", (group_id, user_id)
+        ).fetchone()
+        if kept is None:
+            return False
+        db.execute(
+            "INSERT INTO group_icons (group_id, image, updated_at) VALUES (?, ?, ?)"
+            " ON CONFLICT (group_id) DO UPDATE SET image = excluded.image,"
+            " updated_at = excluded.updated_at",
+            (group_id, image, now),
+        )
+        db.execute("UPDATE group_chats SET updated_at = ? WHERE id = ?", (now, group_id))
+        return True
+
+    async def delete_icon(self, user_id: str, group_id: str) -> bool:
+        """Remove the group's icon; False when the group is not the user's."""
+        return await self._db.write(self._delete_icon, user_id, group_id)
+
+    def _delete_icon(self, db: sqlite3.Connection, user_id: str, group_id: str) -> bool:
+        kept = db.execute(
+            "SELECT 1 FROM group_chats WHERE id = ? AND user_id = ?", (group_id, user_id)
+        ).fetchone()
+        if kept is None:
+            return False
+        db.execute("DELETE FROM group_icons WHERE group_id = ?", (group_id,))
+        return True
+
+    async def icon(self, user_id: str, group_id: str) -> bytes | None:
+        """The group's icon, a PNG; None when it has none or is not the user's."""
+        return await self._db.read(self._icon, user_id, group_id)
+
+    def _icon(self, db: sqlite3.Connection, user_id: str, group_id: str) -> bytes | None:
+        row = db.execute(
+            "SELECT icon.image FROM group_icons icon"
+            " JOIN group_chats chat ON chat.id = icon.group_id"
+            " WHERE icon.group_id = ? AND chat.user_id = ?",
+            (group_id, user_id),
+        ).fetchone()
+        return None if row is None else row[0]
 
     def _chosen(self, character_ids: Sequence[str]) -> list[str]:
         """The ids deduplicated, in the order given, checked against the members' bounds."""
@@ -484,7 +585,7 @@ class Groups:
             auto_on=state["auto_on"], interval_s=state["interval_s"],
             max_lines=state["max_lines"], topic_no=state["topic_no"],
             next_auto_at=state["next_auto_at"], stop_reason=state["auto_stop_reason"],
-            created_at=state["created_at"],
+            background_color=state["background_color"], created_at=state["created_at"],
         )
         lines = state["messages"]
         members = await self._available(user_id, state["members"])
@@ -626,7 +727,8 @@ class Groups:
     def _auto_chat(self, db: sqlite3.Connection, group_id: str) -> Chat | None:
         row = db.execute(
             "SELECT id, user_id, name, auto_on, interval_s, max_lines, topic_no,"
-            " next_auto_at, created_at, stop_reason FROM group_chats WHERE id = ?",
+            " next_auto_at, created_at, stop_reason, background_color FROM group_chats"
+            " WHERE id = ?",
             (group_id,),
         ).fetchone()
         return _chat(row) if row is not None else None
@@ -801,9 +903,12 @@ class Groups:
 
 def _open(db: sqlite3.Connection) -> None:
     db.executescript(_SCHEMA)
-    # A group chat made before the stop reason existed: add it where it is not yet.
-    if "stop_reason" not in {row[1] for row in db.execute("PRAGMA table_info(group_chats)")}:
+    columns = {row[1] for row in db.execute("PRAGMA table_info(group_chats)")}
+    # A group chat made before these existed: add them where they are not yet.
+    if "stop_reason" not in columns:
         db.execute("ALTER TABLE group_chats ADD COLUMN stop_reason TEXT")
+    if "background_color" not in columns:
+        db.execute("ALTER TABLE group_chats ADD COLUMN background_color TEXT")
 
 
 def _chat(row: Sequence) -> Chat:
@@ -818,6 +923,7 @@ def _chat(row: Sequence) -> Chat:
         next_auto_at=row[7],
         created_at=row[8],
         stop_reason=row[9],
+        background_color=row[10],
     )
 
 
@@ -829,6 +935,64 @@ def _members(
         (group_id,),
     ).fetchall()
     return [characters[row[0]] for row in rows if row[0] in characters]
+
+
+def _icon_url(db: sqlite3.Connection, group_id: str) -> str | None:
+    """The group's icon address, versioned by when it was uploaded, or None without one."""
+    row = db.execute(
+        "SELECT updated_at FROM group_icons WHERE group_id = ?", (group_id,)
+    ).fetchone()
+    if row is None:
+        return None
+    return f"/api/groups/{quote(group_id, safe='')}/icon?v={quote(row[0], safe='')}"
+
+
+def _clean_color(value: str) -> str | None:
+    """A background colour as `#rrggbb`, or None for the default; anything else is refused."""
+    value = value.strip()
+    if not value:
+        return None
+    if not _COLOR.fullmatch(value):
+        raise GroupError("背景色要写成 #RRGGBB")
+    return value.lower()
+
+
+def decoded_icon(data_url: str) -> bytes:
+    """The bytes of the icon data URL the browser sent. Raises GroupError unless it is a
+    PNG, JPEG or WebP data URL within `MAX_ICON_BYTES`."""
+    match = _ICON_DATA.fullmatch(data_url.strip())
+    if match is None:
+        raise GroupError("图标得是 PNG、JPEG 或 WebP")
+    try:
+        upload = base64.b64decode(match.group(1), validate=True)
+    except (binascii.Error, ValueError):
+        raise GroupError("图标的数据读不出来") from None
+    if len(upload) > MAX_ICON_BYTES:
+        raise GroupError("图标太大了，换一张小一点的")
+    return upload
+
+
+def kept_as_icon(upload: bytes) -> bytes:
+    """`upload` as the group's icon is kept: a square PNG of its pixels alone, at most
+    `ICON_SIDE` a side. Raises GroupError unless it is a PNG, JPEG or WebP of at most
+    `MAX_ICON_PIXELS`."""
+    try:
+        with Image.open(io.BytesIO(upload), formats=("PNG", "JPEG", "WEBP")) as opened:
+            width, height = opened.size
+            if width * height > MAX_ICON_PIXELS:
+                raise GroupError(f"{width}×{height} 太大")
+            upright = ImageOps.exif_transpose(opened).convert("RGBA")
+    except (UnidentifiedImageError, OSError, ValueError, Image.DecompressionBombError) as e:
+        raise GroupError(f"图标得是 PNG、JPEG 或 WebP：{e}") from None
+    side = min(upright.width, upright.height)
+    left, top = (upright.width - side) // 2, (upright.height - side) // 2
+    square = upright.crop((left, top, left + side, top + side))
+    # Made anew from its pixels alone, so nothing of what came with it is written.
+    bare = Image.frombytes("RGBA", square.size, square.tobytes())
+    bare.thumbnail((ICON_SIDE, ICON_SIDE), Image.Resampling.LANCZOS)
+    out = io.BytesIO()
+    bare.save(out, "PNG", optimize=True)
+    return out.getvalue()
 
 
 def _line(row: Sequence, characters: dict[str, Character]) -> Line:

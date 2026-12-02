@@ -64,6 +64,7 @@ USER_DATA = [
     ("job_notes", "user_id = ?"),
     ("bulletin_notes", "user_id = ?"),
     ("group_messages", "user_id = ?"),
+    ("group_icons", "group_id IN (SELECT id FROM group_chats WHERE user_id = ?)"),
     ("group_members", "group_id IN (SELECT id FROM group_chats WHERE user_id = ?)"),
     ("group_chats", "user_id = ?"),
     ("data_package_imports", "user_id = ?"),

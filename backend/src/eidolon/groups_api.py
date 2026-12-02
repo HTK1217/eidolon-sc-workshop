@@ -1,10 +1,10 @@
 """工作群的 HTTP 接口：群列表、建群、群详情、改设置、用户发言、解散。"""
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Response
 from pydantic import BaseModel, Field
 
 from eidolon.assembly import Backend
-from eidolon.groups import GroupBusy, GroupError
+from eidolon.groups import GroupBusy, GroupError, decoded_icon
 from eidolon.sessions import UserId
 
 
@@ -23,12 +23,19 @@ class GroupUpdate(BaseModel):
     auto_on: bool | None = None
     interval_s: int | None = None
     max_lines: int | None = None
+    background_color: str | None = None
 
 
 class SayInput(BaseModel):
     """What the user says in the group."""
 
     text: str
+
+
+class IconInput(BaseModel):
+    """The group's icon as the browser reads it, a `data:image/…;base64,…` URL."""
+
+    data: str
 
 
 def add_group_routes(app: FastAPI, backend: Backend) -> None:
@@ -64,6 +71,9 @@ def add_group_routes(app: FastAPI, backend: Backend) -> None:
     async def update_group(group_id: str, body: GroupUpdate, user_id: UserId) -> dict:
         """Change the name, the members, the automatic talk or its numbers."""
         given = body.model_dump(exclude_unset=True)
+        reset_background = (
+            "background_color" in given and not given["background_color"]
+        )
         try:
             kept = await groups.update(
                 user_id,
@@ -73,6 +83,8 @@ def add_group_routes(app: FastAPI, backend: Backend) -> None:
                 auto_on=given.get("auto_on"),
                 interval_s=given.get("interval_s"),
                 max_lines=given.get("max_lines"),
+                background_color=given.get("background_color"),
+                reset_background=reset_background,
             )
         except GroupError as e:
             raise HTTPException(400, str(e)) from None
@@ -85,6 +97,37 @@ def add_group_routes(app: FastAPI, backend: Backend) -> None:
         """Dissolve the group and delete everything in it, for good."""
         if not await groups.delete(user_id, group_id):
             raise HTTPException(404, "工作群不存在")
+
+    @app.put("/api/groups/{group_id}/icon")
+    async def upload_icon(group_id: str, body: IconInput, user_id: UserId) -> dict:
+        """Keep the picture in the data URL as the group's icon, square and small."""
+        try:
+            upload = decoded_icon(body.data)
+            kept = await groups.set_icon(user_id, group_id, upload)
+        except GroupError as e:
+            raise HTTPException(400, str(e)) from None
+        if not kept:
+            raise HTTPException(404, "工作群不存在")
+        return await shown(user_id, group_id)
+
+    @app.delete("/api/groups/{group_id}/icon")
+    async def remove_icon(group_id: str, user_id: UserId) -> dict:
+        """Remove the group's icon, falling back to its members' avatars."""
+        if not await groups.delete_icon(user_id, group_id):
+            raise HTTPException(404, "工作群不存在")
+        return await shown(user_id, group_id)
+
+    @app.get("/api/groups/{group_id}/icon")
+    async def group_icon(group_id: str, user_id: UserId) -> Response:
+        """The group's icon, a PNG, to the user it belongs to."""
+        image = await groups.icon(user_id, group_id)
+        if image is None:
+            raise HTTPException(404, "工作群没有图标")
+        return Response(
+            image,
+            media_type="image/png",
+            headers={"Cache-Control": "private, max-age=86400"},
+        )
 
     @app.post("/api/groups/{group_id}/messages")
     async def say(group_id: str, body: SayInput, user_id: UserId) -> dict:
