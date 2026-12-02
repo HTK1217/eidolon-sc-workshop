@@ -41,6 +41,7 @@ import hashlib
 import json
 import logging
 import random
+import re
 import sqlite3
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
@@ -80,6 +81,9 @@ LATELY = timedelta(days=14)
 """How long ago what she reaches out with as his news may have been written down."""
 MAX_LATEST = 5
 """The most of his news she reaches out with, besides what is found."""
+GROUP_MEMORIES = 3
+"""The most of what she herself was told that a group's speaker is reminded of in one
+line."""
 RELAY_CHANCE = 0.25
 """How likely a memory is passed on, once, to another character: and, independently, each
 hop after that (`relay`)."""
@@ -581,6 +585,35 @@ class Memories:
         return (
             _memories_prompt(recalled, character, timezone, _POSTING if posting else _REACHING_OUT)
             if recalled else None
+        )
+
+    async def for_group(
+        self,
+        user_id: str,
+        character_id: str,
+        text: str,
+        timezone: str,
+        limit: int = GROUP_MEMORIES,
+    ) -> str | None:
+        """What she herself was told, and still holds, that `text` brings up: the prompt
+        section a group's speaker is shown of her own memory book, only what was told to
+        her and never what she heard from someone else (GLOSSARY.md「传话」). None if memory
+        is off, she is no longer configured, or nothing she was told comes up."""
+        if self._services is None:
+            return None
+        character = self._characters.get(character_id)
+        if character is None or not text.strip():
+            return None
+        await self._settle(user_id)
+        found = [
+            memory
+            for memory in _holding(await self.kept(user_id), character_id)
+            if memory.learned_via == "told"
+            and memory.source_character_id == character_id
+            and mentions(memory.text, text, self._characters)
+        ][:limit]
+        return (
+            _memories_prompt(found, character, timezone, _GROUP) if found else None
         )
 
     async def _nearest(
@@ -1210,6 +1243,38 @@ _POSTING = (
     "下面是制作人以前对你说过的事：先是和你们上次聊的可能有关的，再是制作人这两周的近况。"
     "朋友圈大家都看得到：最多隐约呼应一件，不要复述，他私下告诉你的事不要点明。"
 )
+
+_GROUP = (
+    "下面是制作人私下对你说过、和群里现在的话题可能有关的事。"
+    "合适的时候自然提起，不要逐条复述，也不要说成是别人告诉你的。"
+)
+
+
+def mentions(memory: str, text: str, characters: Mapping[str, Character]) -> bool:
+    """Whether `text` mentions something in `memory`: a character's name, or a distinctive
+    two-to-four-character run of the memory. Deliberately simple: it brings what she was
+    told into a group line when the topic comes up, without an embedding call."""
+    query = text.strip()
+    if not query:
+        return False
+    body = memory.replace("制作人", "")
+    for character in characters.values():
+        names = {character.name, character.name_zh, character.short_name}
+        if any(name and name in body and name in query for name in names):
+            return True
+    for run in re.findall(r"[\u4e00-\u9fffA-Za-z0-9]{2,}", body):
+        for size in (2, 3, 4):
+            for start in range(0, len(run) - size + 1):
+                token = run[start : start + size]
+                if token in _MENTION_STOP or token in query:
+                    return True
+    return False
+
+
+_MENTION_STOP = frozenset({
+    "制作", "人的", "一个", "一只", "最近", "今天", "明天", "平时", "喜欢", "自己",
+    "什么", "这个", "那个", "时候", "已经", "还是", "就是", "没有", "可以",
+})
 
 
 def _holding(memories: Sequence[Memory], character_id: str | None = None) -> list[Memory]:

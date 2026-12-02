@@ -10,7 +10,6 @@
 import asyncio
 import json
 import logging
-import re
 import sqlite3
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -21,7 +20,7 @@ from eidolon.clock import Clock
 from eidolon.data_access import Database
 from eidolon.live_config import LiveConfig
 from eidolon.llm import ChatMessage
-from eidolon.memory import MAX_MEMORY_LENGTH, MAX_NEW_MEMORIES, SHOWN_MEMORIES
+from eidolon.memory import MAX_MEMORY_LENGTH, MAX_NEW_MEMORIES, SHOWN_MEMORIES, mentions
 
 log = logging.getLogger(__name__)
 
@@ -313,7 +312,7 @@ class GroupMemories:
         for memory in rows:
             if memory.text in seen:
                 continue
-            if not _mentions(memory.text, text, self._characters):
+            if not mentions(memory.text, text, self._characters):
                 continue
             seen.add(memory.text)
             found.append(memory)
@@ -375,32 +374,6 @@ class GroupMemories:
             created_at, superseded_by,
         )
 
-
-def _mentions(memory: str, text: str, characters: dict[str, Character]) -> bool:
-    """Whether the user's `text` mentions something in `memory`: a member's name, or a
-    distinctive two-to-four-character run of the memory. Deliberately simple: only used to
-    bring a group memory into a private turn when the topic comes up."""
-    query = text.strip()
-    if not query:
-        return False
-    body = memory.replace("制作人", "")
-    for character in characters.values():
-        names = {character.name, character.name_zh, character.short_name}
-        if any(name and name in body and name in query for name in names):
-            return True
-    for run in re.findall(r"[\u4e00-\u9fffA-Za-z0-9]{2,}", body):
-        for size in (2, 3, 4):
-            for start in range(0, len(run) - size + 1):
-                token = run[start : start + size]
-                if token in _STOP or token in query:
-                    return True
-    return False
-
-
-_STOP = frozenset({
-    "制作", "人的", "一个", "一只", "最近", "今天", "明天", "平时", "喜欢", "自己",
-    "什么", "这个", "那个", "时候", "已经", "还是", "就是", "没有", "可以",
-})
 
 _GROUP_INSTRUCTIONS = """\
 你负责替《偶像大师 闪耀色彩》283 事务所工作群里的成员记住两类事：

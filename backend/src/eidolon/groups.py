@@ -40,6 +40,7 @@ from eidolon.delivery_cues import without_cues
 from eidolon.group_memory import GroupMemories
 from eidolon.live_config import LiveConfig
 from eidolon.llm import ChatMessage
+from eidolon.memory import Memories
 from eidolon.notebook import Notebook, notes_lines
 from eidolon.own_keys import DeployerLease
 from eidolon.producer import (
@@ -225,6 +226,7 @@ class Groups:
         affinities: Affinities | None = None,
         world: World | None = None,
         group_memories: GroupMemories | None = None,
+        memories: Memories | None = None,
     ) -> None:
         self._db = db
         self._clock = clock
@@ -235,6 +237,7 @@ class Groups:
         self._affinities = affinities
         self._world = world
         self._group_memories = group_memories
+        self._memories = memories
         self._busy: set[str] = set()
         """Groups answering or talking on their own right now."""
         self._tasks: dict[str, asyncio.Task[None]] = {}
@@ -924,6 +927,11 @@ class Groups:
             await self._group_memories.prompt(chat.id)
             if self._group_memories is not None else []
         )
+        # Her own book only: what she was told herself, never what she heard from others.
+        personal = (
+            await self._memories.for_group(user_id, character.id, mentioned, timezone)
+            if self._memories is not None else None
+        )
         everyone = "、".join([name for name in roster if name])
         system = "\n\n".join(
             [
@@ -941,6 +949,7 @@ class Groups:
                 *notes_lines(notes),
                 *bulletin_lines(board),
                 *remembered,
+                *([personal] if personal else []),
             ]
         )
         ask = (

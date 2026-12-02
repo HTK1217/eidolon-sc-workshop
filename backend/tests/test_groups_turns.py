@@ -8,7 +8,7 @@ from datetime import UTC, datetime
 import httpx
 
 from tests.conftest import CharacterConfig, ClientFactory, MANO_SHEET, KOGANE_SHEET
-from tests.fakes import FakeJudge, FakeLLM, FakeServiceClients, system_of
+from tests.fakes import FakeEmbedder, FakeJudge, FakeLLM, FakeReranker, FakeServiceClients, system_of
 
 
 async def make_group(
@@ -125,6 +125,79 @@ async def test_each_member_opens_her_own_notebook(
 
 
 async def test_the_bulletin_board_is_shared(make_client: ClientFactory) -> None:
+    llm = FakeLLM(
+        ["<ja>知ってるよ。</ja><zh>我知道哦。</zh>"],
+        ["<ja>うん、聞いた。</ja><zh>嗯，听说了。</zh>"],
+    )
+    client = make_client(llm)
+    group = await make_group(client)
+    await client.put(
+        "/api/bulletin", json={"topic": "周六录音", "body": "所有人十点到。"}
+    )
+
+    await client.post(f"/api/groups/{group['id']}/messages", json={"text": "周六录音"})
+    await wait_done(client, group["id"])
+
+    systems = [system_of(prompt) for prompt in llm.prompts]
+    assert all("所有人十点到。" in text for text in systems), "公告板所有角色都看得到"
+
+
+async def test_a_member_is_reminded_of_what_she_was_told_but_not_what_she_heard(
+    make_client: ClientFactory, settings
+) -> None:
+    """Her own memory book reaches the group prompt, but only the part she was told
+    herself: no hearsay, no other member's book, no unrelated memory."""
+    llm = FakeLLM(
+        ["<ja>小白、元気？</ja><zh>小白还好吗？</zh>"],
+        ["<ja>ケーキ、いいね。</ja><zh>蛋糕，不错呢。</zh>"],
+    )
+    client = make_client(
+        llm, embedder=FakeEmbedder(), reranker=FakeReranker("制作人"),
+        retrieval_judge=FakeJudge(),
+    )
+    account = (await client.get("/api/account")).json()
+    now = datetime.now(UTC).isoformat()
+    with sqlite3.connect(settings.database_path) as db:
+        db.executemany(
+            "INSERT INTO memories"
+            " (user_id, owner_character_id, source_character_id, text, created_at,"
+            "  learned_via, heard_from_character_id, relay_depth)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            [
+                (account["id"], "mano", "mano", "制作人家里养了一只叫小白的猫", now,
+                 "told", None, 0),
+                (account["id"], "mano", "kogane", "制作人下周三要去北海道出差", now,
+                 "relay", "kogane", 1),
+                (account["id"], "kogane", "kogane", "制作人喜欢长崎的蛋糕", now,
+                 "told", None, 0),
+                (account["id"], "hiori", "hiori", "制作人换了一份工作", now,
+                 "told", None, 0),
+                (account["id"], "mano", "mano", "制作人每天早上喝黑咖啡", now,
+                 "told", None, 0),
+            ],
+        )
+    group = await make_group(client, ["mano", "kogane"])
+
+    await client.post(
+        f"/api/groups/{group['id']}/messages",
+        json={"text": "我家的猫叫小白，下周三去北海道，也喜欢长崎的蛋糕"},
+    )
+    await wait_done(client, group["id"])
+
+    systems = [system_of(prompt) for prompt in llm.prompts]
+    mano = next(text for text in systems if MANO_SHEET in text)
+    kogane = next(text for text in systems if KOGANE_SHEET in text)
+    assert "制作人家里养了一只叫小白的猫" in mano
+    assert "制作人喜欢长崎的蛋糕" not in mano
+    assert "制作人换了一份工作" not in mano
+    assert "制作人每天早上喝黑咖啡" not in mano, "和话题无关的不提"
+    assert "制作人下周三要去北海道出差" not in mano, "听说的不带进群聊"
+    assert "制作人喜欢长崎的蛋糕" in kogane
+    assert "制作人家里养了一只叫小白的猫" not in kogane
+    assert "# 关于制作人的记忆" in mano and "# 关于制作人的记忆" in kogane
+
+
+
     llm = FakeLLM(
         ["<ja>知ってるよ。</ja><zh>我知道哦。</zh>"],
         ["<ja>うん、聞いた。</ja><zh>嗯，听说了。</zh>"],
