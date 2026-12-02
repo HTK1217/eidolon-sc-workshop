@@ -587,6 +587,7 @@ class _Scratch:
         self.memories = Memories(
             self._database, characters, lambda: NOW, embedder=services.embedder,
             reranker=services.reranker, min_relevance=lambda: services.rerank_thresholds.memories,
+            relay=False,
         )
         self._conversations: dict[str, Conversation] = {}
 

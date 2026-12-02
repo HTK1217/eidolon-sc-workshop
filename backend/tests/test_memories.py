@@ -91,15 +91,17 @@ async def make_memories(world: World) -> AsyncIterator[MemoriesFactory]:
         background_llm: FakeBackgroundLLM | None = None,
         embedder: FakeEmbedder | None = None,
         reranker: FakeReranker | None = None,
+        relay: bool = False,
     ) -> Memories:
         memories = (
-            Memories(world.db, world.characters, lambda: NOW)
+            Memories(world.db, world.characters, lambda: NOW, relay=relay)
             if off
             else writing_with(
                 Memories(
                     world.db, world.characters, lambda: NOW,
                     embedder=embedder or FakeEmbedder(),
                     reranker=reranker or FakeReranker("制作人"),
+                    relay=relay,
                 ),
                 background_llm or FakeBackgroundLLM(*replies),
             )

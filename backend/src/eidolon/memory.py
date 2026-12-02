@@ -37,8 +37,10 @@ still list and delete the memories already kept.
 """
 
 import asyncio
+import hashlib
 import json
 import logging
+import random
 import sqlite3
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
@@ -54,6 +56,7 @@ from eidolon.embedding import Document, Embedder, EmbeddingError, nearest, to_bl
 from eidolon.llm import ChatLLM, ChatMessage
 from eidolon.rerank import DEFAULT_THRESHOLDS, Reranker, RerankError
 from eidolon.store import Conversation, Message
+from eidolon.world import World
 
 log = logging.getLogger(__name__)
 
@@ -77,6 +80,15 @@ LATELY = timedelta(days=14)
 """How long ago what she reaches out with as his news may have been written down."""
 MAX_LATEST = 5
 """The most of his news she reaches out with, besides what is found."""
+RELAY_CHANCE = 0.25
+"""How likely a memory is passed on, once, to another character: and, independently, each
+hop after that (`relay`)."""
+SAME_UNIT_CHANCE = 0.60
+"""How likely a relay goes to someone in the same unit as the one passing it on, when there
+is such a character to pass it to."""
+MAX_RELAY_HOLDERS = 3
+"""How many characters may hold one memory at most: the one it was told to and two others,
+each hop at `RELAY_CHANCE`."""
 ANOTHER_IDOL = "事务所的另一位偶像"
 """Who a memory was told to, when that character has been removed from the configuration."""
 
@@ -236,6 +248,60 @@ class _Services:
     min_relevance: Callable[[], float]
 
 
+def _relay_random(memory_id: int, hop: int, purpose: str) -> random.Random:
+    """The randomness of one decision about relaying the memory `memory_id` at `hop`,
+    derived from them so that it is the same every time: a memory is decided on once, and
+    its test can be repeated."""
+    seed = hashlib.sha256(
+        f"eidolon memory relay {memory_id} {hop} {purpose}".encode()
+    ).digest()
+    return random.Random(int.from_bytes(seed[:8], "big"))
+
+
+def relay_rolls(memory_id: int, hop: int, chance: float | None = None) -> bool:
+    """Whether the memory `memory_id` is passed on at `hop` (0 for its first relay), by
+    `chance` (`RELAY_CHANCE` unless given), the same every time."""
+    return _relay_random(memory_id, hop, "roll").random() < (
+        RELAY_CHANCE if chance is None else chance
+    )
+
+
+def relay_target(
+    memory_id: int,
+    hop: int,
+    relayer_id: str,
+    holders: set[str],
+    characters: Mapping[str, Character],
+    world: World | None = None,
+    chance: float | None = None,
+) -> str | None:
+    """Who `relayer_id` passes the memory `memory_id` on to at `hop`, or None if there is
+    no one: `SAME_UNIT_CHANCE` of the time someone in her unit, otherwise someone outside
+    it, never one of its `holders` nor herself; one kind with no one left falls back to the
+    other. The same every time."""
+    relayer = characters.get(relayer_id)
+    if relayer is None:
+        return None
+    by_name = {character.name: id for id, character in characters.items()}
+    mates = (
+        [by_name[name] for name in world.unit_mates(relayer.name) if name in by_name]
+        if world is not None else []
+    )
+    same = [id for id in mates if id not in holders and id != relayer_id]
+    outside = [
+        id for id in characters
+        if id not in holders and id != relayer_id and id not in mates
+    ]
+    rng = _relay_random(memory_id, hop, "target")
+    if rng.random() < (SAME_UNIT_CHANCE if chance is None else chance) and same:
+        return rng.choice(same)
+    if outside:
+        return rng.choice(outside)
+    if same:
+        return rng.choice(same)
+    return None
+
+
 class Memories:
     """Every user's memories."""
 
@@ -251,15 +317,22 @@ class Memories:
         embedder: Embedder | None = None,
         reranker: Reranker | None = None,
         min_relevance: Callable[[], float] = lambda: DEFAULT_THRESHOLDS.memories,
+        world: World | None = None,
+        relay: bool = True,
     ) -> None:
         """Memories kept in `db`, next to the users and conversations they belong to; off
         unless `embedder` and `reranker` are both given, though `embedder` alone is enough to
         embed them again. A memory the reranker scores below what `min_relevance` says when
-        it is found is not (see `rerank.KNOWN_THRESHOLDS`)."""
+        it is found is not (see `rerank.KNOWN_THRESHOLDS`). `world` names the units a relay
+        goes to first; without it, any character may hear of one. `relay` off keeps every
+        memory to the character it was told to, as for an evaluation that needs it. The
+        characters are the ones there are, by id."""
         self._db = db
         db.prepare(_open)
         self._characters = characters
         self._clock = clock
+        self._world = world
+        self._relay_on = relay
         self._embedder = embedder
         self._services = (
             _Services(embedder, reranker, min_relevance)
@@ -693,7 +766,44 @@ class Memories:
                     " AND superseded_by IS NULL",
                     (id, superseded.id, user_id, owner_character_id),
                 )
+        for memory in list(added):
+            if (relayed := self._relay(db, memory, created_at)) is not None:
+                added.append(relayed)
         return added
+
+    def _relay(
+        self, db: sqlite3.Connection, memory: Memory, created_at: str
+    ) -> Memory | None:
+        """Pass what `memory` says on to one other character, if it is to be passed on and
+        there is anyone to pass it to; the memory they then hold, or None. She hears it
+        from the one who held it, as a snapshot of what was said then, and it supersedes
+        nothing of hers: what she remembers of her own stays until she hears otherwise."""
+        if not self._relay_on:
+            return None
+        if not relay_rolls(memory.id, 0):
+            return None
+        holders = {memory.owner_character_id}
+        target = relay_target(
+            memory.id, 0, memory.owner_character_id, holders, self._characters, self._world
+        )
+        if target is None:
+            return None
+        cursor = db.execute(
+            "INSERT OR IGNORE INTO memories"
+            " (user_id, owner_character_id, source_character_id, conversation_id, text,"
+            "  created_at, learned_via, heard_from_character_id, relay_depth)"
+            " VALUES (?, ?, ?, ?, ?, ?, 'relay', ?, ?)",
+            (memory.user_id, target, memory.source_character_id, memory.conversation_id,
+             memory.text, created_at, memory.owner_character_id, memory.relay_depth + 1),
+        )
+        if cursor.rowcount == 0:
+            return None  # she already holds it
+        assert cursor.lastrowid is not None
+        return self._memory(
+            cursor.lastrowid, memory.user_id, target, memory.source_character_id,
+            memory.text, created_at, None, memory.conversation_id, "relay",
+            memory.owner_character_id, memory.relay_depth + 1,
+        )
 
     async def _vectors(
         self,

@@ -618,14 +618,20 @@ def create_app(backend: Backend) -> FastAPI:
 
     @app.get("/api/memories")
     async def list_memories(user_id: UserId) -> list[dict]:
-        """Newest first, each with the name of the character it was told to and whether
-        it has been superseded (ADR-0014)."""
+        """Newest first, each with the character who remembers it, whether she was told it
+        or heard it from someone, and whether it has been superseded (ADR-0014)."""
         return [
             {
                 "id": m.id,
                 "text": m.text,
+                "owner_character_id": m.owner_character_id,
+                "owner_character_name": m.owner_character_name,
                 "source_character_id": m.source_character_id,
                 "source_character_name": m.source_character_name,
+                "learned_via": m.learned_via,
+                "heard_from_character_id": m.heard_from_character_id,
+                "heard_from_character_name": m.heard_from_character_name,
+                "relay_depth": m.relay_depth,
                 "created_at": m.created_at,
                 "superseded": m.superseded_by is not None,
             }

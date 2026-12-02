@@ -15,6 +15,7 @@ import pytest
 
 import eidolon.bailian
 import eidolon.data_access
+import eidolon.memory
 from eidolon.__main__ import main
 from eidolon.activity import ActivityLog
 from eidolon.app import create_app
@@ -52,6 +53,13 @@ from tests.stories import write_sample_stories
 # A connection to the database taken on the event loop's thread fails the test, so that
 # every path the tests run keeps the database off the loop.
 eidolon.data_access.ON_THE_LOOP_RAISES = True
+
+
+@pytest.fixture(autouse=True)
+def memory_relay_off_by_default(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Keep what a character is told to her unless a test says otherwise: relaying a
+    memory to another character is a chance, and its tests set its own."""
+    monkeypatch.setattr(eidolon.memory, "RELAY_CHANCE", 0.0)
 
 T = TypeVar("T")
 

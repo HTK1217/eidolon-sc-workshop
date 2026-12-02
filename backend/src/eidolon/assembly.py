@@ -422,7 +422,7 @@ def build(
         )
         memories = Memories(
             database, characters, clock, embedder=embedder, reranker=reranker,
-            min_relevance=lambda: config.rerank_thresholds.memories,
+            min_relevance=lambda: config.rerank_thresholds.memories, world=world,
         )
     else:
         log.info(
