@@ -26,7 +26,12 @@ Eidolon-SC 的玩法 fork，在上游 v0.5.4 的基础上加了四块和工作�
 - 听说的只是当时的快照，之后原话更新不会自动同步；B 只知道是听 A 说的，C 只知道是听 B 说的。「来源角色」只作内部追溯。
 - 取代只发生在同一位主人自己的记忆之间；跨主人的 `supersedes` 忽略。清空一本不会删掉别人那本里的记忆；「全部清空」在页首。
 - 群成员在自己的群里只想起自己**亲口听制作人说过**的一对一记忆（最多 3 条，按当前话题里的人名/关键词），不带听说来的，也不带别人的记忆本。
-- **旧库迁移**：`memory._open` 检测到旧 schema/旧唯一索引时会**重建 `memories` 表**（旧表 → `memories_before_ownership`），回填 `owner_character_id = source_character_id`、`learned_via='told'`、`relay_depth=0`、`heard_from_character_id=NULL`。旧行不删、id 不变、`memory_vectors` 不变；唯一索引改为 `(user_id, owner_character_id, text)`。**这是破坏性重建，升级前必须备份数据库。**
+- **旧库迁移（破坏性，只影响本项目的 `memories` 表）**：`memory._open` 检测到旧 schema/旧唯一索引时会**重建 `memories` 表**（旧表 → `memories_before_ownership`），回填 `owner_character_id = source_character_id`、`learned_via='told'`、`relay_depth=0`、`heard_from_character_id=NULL`。唯一索引改为 `(user_id, owner_character_id, text)`。
+  - **对应项目**：`eidolon-sc-workshop`（本 fork），SQLite 数据库默认 `backend/data/eidolon.db`。
+  - **对应代码/表**：`backend/src/eidolon/memory.py` 的 `_open`，只重建 `memories` 表。
+  - **不变**：旧行不删、id 不变、`memory_vectors` 不变。
+  - **不受影响**：`conversations`、`messages`、`weekly_jobs`、`schedule_placements`、`group_*` 等。
+  - **升级前必须备份数据库**；迁移后的库旧版本不一定能读，回滚要连备份一起回。
 - 没有新增 `.env`、外部服务或依赖；随机只用标准库。
 
 ## 3. 自定义工作模板 + 每人独立排期
@@ -67,9 +72,19 @@ Eidolon-SC 的玩法 fork，在上游 v0.5.4 的基础上加了四块和工作�
 - 数据都在 SQLite（默认 `backend/data/eidolon.db`）和 `.env`；升级/换服务器前先按 `docs/deploy.md` 备份。
 - 公开部署请保持 `EIDOLON_DEV_LOGIN` 关闭；开发登录只用于本机验收。
 
+### 能不能只装其中一部分？
+
+**不能作为「可勾选模块」安装。** 四个功能已经合在同一个后端/前端代码库里，本 fork 只支持整包部署。原因是共享文件和依赖：
+
+- 工作群依赖工作笔记本/公告板（群聊提示词）和记忆归属（`Memories.for_group` / `mentions`）；只去掉记忆归属，群聊会编译/运行失败。
+- 记忆归属改了数据包格式（第 6 版）和 `memory.py`；模板/排期改了 `assembly.py`、`database.py`、`api.ts`、`zh.ts`。
+- 工作笔记本和周日历共用 `CharacterTabs` 组件。
+
+如果只要其中一部分，只能从 `origin/main` 按提交顺序重放，并逐个解决共享文件冲突；这属于二次开发，不在本发布包的测试和保证范围内。可以按 `git log` 的提交组做，但**工作群不能单独只要、不要记忆归属**。如果确实需要，可以再单独整理「每块功能的最小 patch 组」并逐组跑测试。
+
 ## 6. 从旧库升级
 
-1. **先备份数据库**（`deploy/db-backup.sh` 或你自己的备份方式）。记忆归属迁移会重建 `memories` 表。
+1. **先备份数据库**（`deploy/db-backup.sh` 或你自己的备份方式）。本 fork 的记忆归属迁移会重建 `memories` 表。
 2. 停服务，换成这个版本的代码/镜像，再启动。
 3. 启动时会自动：
    - 重建 `memories` 表并回填 owner/source（旧行 id、条数、向量不变）；
@@ -78,6 +93,17 @@ Eidolon-SC 的玩法 fork，在上游 v0.5.4 的基础上加了四块和工作�
    - 建 `job_notes`、`bulletin_notes`、`job_templates`、六张 `group_*` 表。
 4. 启动后确认：旧对话/记忆/日程/群消息还在；设置里能看到「工作笔记本」「公告板」；记忆页按角色选人；日历能切周/月；工作群列表能打开旧群。
 5. 这些操作只增列/建表/重建 `memories`，不删一对一对话、好感度、礼物或剧情库。
+
+### 迁移影响范围（本项目：eidolon-sc-workshop）
+
+| 部分 | 迁移方式 | 是否破坏性 |
+| --- | --- | --- |
+| `memories` | 重建表：旧表改名为 `memories_before_ownership`，按新 schema 建表，回填 owner/source，再建新唯一索引 | **是**：必须先备份；迁移后旧版本不一定能读 |
+| `weekly_jobs` | `ALTER TABLE` 就地补 `user_id`/`template_id`/`minted` | 否 |
+| `group_chats` / `group_messages` / `group_memories` | `ALTER TABLE` 补列；给旧群补当前对话段 | 否 |
+| `job_notes` / `bulletin_notes` / `job_templates` / `group_*` 其余表 | `CREATE TABLE IF NOT EXISTS` | 否 |
+
+**只有 `memories` 这一处是破坏性重建，对应代码是 `backend/src/eidolon/memory.py` 的 `_open`；其它部分都只是加列或建表。**
 
 ## 7. 数据包格式（第 6 版）
 
@@ -90,7 +116,7 @@ Eidolon-SC 的玩法 fork，在上游 v0.5.4 的基础上加了四块和工作�
 
 - 界面文案只有简体中文（`frontend/src/i18n/zh.ts`），没有 en/ja。
 - 记忆传话概率在生产固定 25%，没有后台开关；测试通过显式 chance / monkeypatch 注入。
-- 旧库的 `memories` 迁移是**破坏性重建**，升级前必须备份；旧版本不一定能读迁移后的库，回滚要连备份一起回。
+- 旧库的 `memories` 迁移是本 fork（`eidolon-sc-workshop`）里**唯一的破坏性迁移**：只重建 `memories` 表，不动对话、日程、群数据；升级前必须备份。迁移后的库旧版本不一定能读，回滚要连备份一起回。
 - 日程/模板、群数据不进数据包；换部署时这两类数据要单独迁移数据库。
 - 群自动对话的「自然收尾」依赖判断模型；没有配置判断模型时只会轮换选人 + 硬上限，不会问收尾。
 - 群成员只带自己亲口听过的一对一记忆；听说来的和别人的记忆本不会进群聊提示词。
@@ -129,14 +155,24 @@ Eidolon-SC 的玩法 fork，在上游 v0.5.4 的基础上加了四块和工作�
 
 本 fork 的发布由维护者手动执行；仓库里不包含远程地址、镜像或 Release 配置。
 
+### 三个词是什么意思
+
+- **远程 tag**：推到 GitHub 上的「版本书签」，指向某一个提交。`git push fork v1.0.0-fork` 会把本地标签推上去。不推也能用分支部署，tag 只是方便别人找到「发布的是哪一版」。
+- **Release**：GitHub 仓库页面上给某个 tag 配的说明页，可以写更新内容、挂下载文件。可选；不建 Release 不影响别人 clone 和部署。
+- **GHCR / Docker 镜像**：把后端、前端和运行环境打包成 Docker 镜像，放在 GitHub 的容器仓库（GHCR）里，服务器直接拉镜像运行。本 fork 没有配置 CI 和镜像，**从源码按 `docs/deploy.md` 部署即可**；不做镜像不影响使用。
+
+**最小发布**：建一个公开仓库，把 `release/fork` 推到 `main` 就够了。tag、Release、镜像都可以以后再补。
+
 ```sh
 # 本地 tag 和 bundle（本包已生成）
 git tag -l v1.0.0-fork
 git bundle verify eidolon-sc-workshop-v1.0.0-fork.bundle
 
-# 之后由维护者手动执行（占位符换成自己的账号/地址）
+# 最小发布：由维护者手动执行（占位符换成自己的账号/地址）
 git remote add fork https://github.com/<你的账号>/eidolon-sc-workshop.git
 git push fork release/fork:main
+
+# 可选：推 tag；想建 Release 时在 GitHub 网页上基于这个 tag 建
 git push fork v1.0.0-fork
 ```
 
