@@ -67,6 +67,16 @@ describe("heardFromName", () => {
   it("亲口听说的不标听说", () => {
     expect(heardFromName(memory("mano"))).toBeNull();
   });
+
+  it("听说的人已经不在配置里时也说得出", () => {
+    expect(
+      heardFromName({
+        ...memory("mano", "relay"),
+        heard_from_character_name: null,
+        source_character_name: null,
+      }),
+    ).toBe("已不在的角色");
+  });
 });
 
 describe("supersededMark", () => {

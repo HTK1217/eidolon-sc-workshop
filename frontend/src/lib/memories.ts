@@ -9,10 +9,11 @@ export function ownerCharacter(memory: Memory, characters: readonly Character[])
   return characters.find((c) => c.id === memory.owner_character_id) ?? null;
 }
 
-/** 听说来的记忆是听谁说的；亲口听说的、或那个角色已经不在配置里时为 null。 */
+/** 听说来的记忆是听谁说的；亲口听说的为 null；那个角色已经不在配置里时用「已不在的角色」。 */
 export function heardFromName(memory: Memory): string | null {
   if (memory.learned_via !== "relay") return null;
-  return memory.heard_from_character_name ?? memory.source_character_name ?? null;
+  return memory.heard_from_character_name ?? memory.source_character_name
+    ?? copy.memories.goneCharacter;
 }
 
 /** 被取代的记忆旁边的标记；有效的记忆没有标记。 */
