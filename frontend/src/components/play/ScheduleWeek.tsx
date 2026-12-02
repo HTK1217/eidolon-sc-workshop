@@ -92,6 +92,27 @@ const ROW =
 const BIN_ROW =
   "flex min-w-0 flex-1 items-center gap-2 rounded-lg px-2 py-2 text-left outline-none hover:bg-muted/60 focus-visible:ring-3 focus-visible:ring-ring/50";
 
+/** 选中模板后先在页面上用一份「假工作」点亮能放的格子；真工作等放下时才生成，点第二次只是取消。 */
+type TemplateChoice = {
+  key: string;
+  template: WorkTemplate;
+  character: ScheduledCharacter;
+  job: Job;
+};
+
+function templateJob(template: WorkTemplate, character: ScheduledCharacter): Job {
+  return {
+    id: `tpl:${template.id}:${character.id}`,
+    character_id: character.id,
+    name: template.name,
+    note: template.note,
+    category: template.category,
+    length: template.length,
+    slots: null,
+    minted: true,
+  };
+}
+
 /** 她的颜色，注入到一块上；没有颜色的不注入。 */
 function herStyle({ color }: ScheduledCharacter): CSSProperties | undefined {
   return color ? herVars(color) : undefined;
@@ -160,7 +181,7 @@ export function ScheduleWeek({
   const [templatesOpen, setTemplatesOpen] = useState(false);
   const [templateToDelete, setTemplateToDelete] = useState<WorkTemplate | null>(null);
   const [deletingTemplate, setDeletingTemplate] = useState(false);
-  const [usingTemplate, setUsingTemplate] = useState<string | null>(null);
+  const [templateChoice, setTemplateChoice] = useState<TemplateChoice | null>(null);
   const [moveSheet, setMoveSheet] = useState<Opened<Occupant>>(null);
   const [cancelSheet, setCancelSheet] = useState<Opened<Occupant>>(null);
   const [changing, setChanging] = useState(false);
@@ -169,6 +190,7 @@ export function ScheduleWeek({
   // 换一位角色时，上一位选中的待排和打开的抽屉都不再算数，免得把她的工作放进别人的表里。
   useEffect(() => {
     setSelectedId(null);
+    setTemplateChoice(null);
     setCellSheet(null);
     setJobSheet(null);
     setBlockSheet(null);
@@ -193,7 +215,9 @@ export function ScheduleWeek({
 
   const pending = isPast ? [] : pendingJobs(board).filter((job) => isShown(job, who));
   const isPublished = board.week.published;
-  const selected = isWide ? (board.week.jobs.find((job) => job.id === selectedId) ?? null) : null;
+  const selected = isWide
+    ? (templateChoice?.job ?? board.week.jobs.find((job) => job.id === selectedId) ?? null)
+    : null;
   const templateRows =
     isPublished && !isPast
       ? templates.flatMap((template) =>
@@ -211,14 +235,32 @@ export function ScheduleWeek({
     onDrafts(drafts.filter((p) => p.job_id !== job.id));
   }
 
-  async function useTemplate(template: WorkTemplate, character: ScheduledCharacter) {
-    setUsingTemplate(`${template.id}:${character.id}`);
-    setActionFailure(null);
-    const job = await onUseTemplate(template.id, character.id);
-    setUsingTemplate(null);
-    if (!job) return;
-    if (isWide) setSelectedId(job.id);
-    else setJobSheet({ value: job, open: true });
+  function chooseTemplate(template: WorkTemplate, character: ScheduledCharacter) {
+    const key = `${template.id}:${character.id}`;
+    if (templateChoice?.key === key) {
+      setTemplateChoice(null);
+      setJobSheet(null);
+      return;
+    }
+    const job = templateJob(template, character);
+    setTemplateChoice({ key, template, character, job });
+    setSelectedId(null);
+    if (!isWide) setJobSheet({ value: job, open: true });
+  }
+
+  async function placeJob(job: Job, cell: Cell): Promise<boolean> {
+    if (job.id.startsWith("tpl:")) {
+      const [, templateId, characterId] = job.id.split(":");
+      const minted = await onUseTemplate(templateId, characterId);
+      if (!minted) return false;
+      place(minted, cell);
+      setTemplateChoice(null);
+    } else {
+      place(job, cell);
+      setSelectedId(null);
+    }
+    setJobSheet((sheet) => sheet && { ...sheet, open: false });
+    return true;
   }
 
   async function removeTemplate(template: WorkTemplate) {
@@ -226,6 +268,7 @@ export function ScheduleWeek({
     setActionFailure(null);
     try {
       await deleteWorkTemplate(template.id);
+      if (templateChoice?.template.id === template.id) setTemplateChoice(null);
       setTemplateToDelete(null);
       onTemplatesChanged();
     } catch (e) {
@@ -277,14 +320,14 @@ export function ScheduleWeek({
       onEmpty={(cell) => {
         if (!isWide) setCellSheet({ value: cell, open: true });
         else if (selected) {
-          place(selected, cell);
-          setSelectedId(null);
+          void placeJob(selected, cell);
         }
       }}
       onBlock={(occupant, state) => {
         if (isWide) {
           // 草稿拿回待排、选中它，好换个地方放；保存过的由块自己弹说明。
           takeBack(occupant.job);
+          setTemplateChoice(null);
           setSelectedId(occupant.job.id);
         } else {
           setBlockSheet({ value: { occupant, canEdit: occupant.isSaved && state === "saved" }, open: true });
@@ -302,16 +345,18 @@ export function ScheduleWeek({
       selectedId={selected?.id ?? null}
       who={who}
       onNewJob={() => setTemplatesOpen(true)}
-      onJob={(job) =>
-        isWide ? setSelectedId(job.id === selectedId ? null : job.id) : setJobSheet({ value: job, open: true })
-      }
+      onJob={(job) => {
+        setTemplateChoice(null);
+        if (isWide) setSelectedId(job.id === selectedId ? null : job.id);
+        else setJobSheet({ value: job, open: true });
+      }}
     />
   );
   const templateBin = isPublished && !isPast && templateRows.length > 0 && (
     <TemplateBin
       rows={templateRows}
-      using={usingTemplate}
-      onUse={useTemplate}
+      selectedKey={templateChoice?.key ?? null}
+      onUse={chooseTemplate}
       onDelete={setTemplateToDelete}
     />
   );
@@ -354,8 +399,7 @@ export function ScheduleWeek({
             board={board}
             characterOf={characterOf}
             onPlace={(job, cell) => {
-              place(job, cell);
-              setJobSheet((s) => s && { ...s, open: false });
+              void placeJob(job, cell);
             }}
             onClose={() => setJobSheet((s) => s && { ...s, open: false })}
           />
@@ -446,17 +490,17 @@ function InPlaceOfGrid({ text }: { text: string }) {
 }
 
 /**
- * 「我的工作」：制作人的工作模板，一条模板给每位绑着的角色一行；点一下就为这一周生成一份新的，接着去点亮起的格子。
- * 不占待排的项目数，也不会因为排过就消失；只列选中角色绑着的模板。
+ * 「我的工作」：制作人的工作模板，一条模板给每位绑着的角色一行；点一下选中、再点一次取消，
+ * 选中后去点亮起的格子，放下时才为这一周生成一份。不占待排的项目数，也不会因为排过就消失；只列选中角色绑着的模板。
  */
 function TemplateBin({
   rows,
-  using,
+  selectedKey,
   onUse,
   onDelete,
 }: {
   rows: { template: WorkTemplate; character: ScheduledCharacter }[];
-  using: string | null;
+  selectedKey: string | null;
   onUse: (template: WorkTemplate, character: ScheduledCharacter) => void;
   onDelete: (template: WorkTemplate) => void;
 }) {
@@ -469,13 +513,14 @@ function TemplateBin({
       <ul className="flex max-h-80 flex-col overflow-y-auto pr-1 [scrollbar-gutter:stable]">
         {rows.map(({ template, character }) => {
           const key = `${template.id}:${character.id}`;
+          const selected = selectedKey === key;
           return (
             <li key={key} className="flex items-center gap-1">
               <button
                 type="button"
-                disabled={using !== null}
+                aria-pressed={selected}
                 onClick={() => onUse(template, character)}
-                className={cn(BIN_ROW, "disabled:opacity-50")}
+                className={cn(BIN_ROW, selected && "bg-muted hover:bg-muted")}
               >
                 <MarkedAvatar name={character.name} src={character.avatar_url} size="sm" />
                 <span className="min-w-0 truncate text-body">{template.name}</span>
@@ -487,7 +532,6 @@ function TemplateBin({
                 type="button"
                 variant="ghost"
                 size="icon-sm"
-                disabled={using !== null}
                 aria-label={t.templates.deleteLabel(template.name)}
                 onClick={() => onDelete(template)}
               >
@@ -878,7 +922,7 @@ function Pending({
       {pending.length === 0 ? (
         <p className="text-body text-muted-foreground">{hasJobs ? t.pending.allPlaced : t.pending.noJobs}</p>
       ) : (
-        <ul className="flex flex-col gap-3">
+        <ul className="flex max-h-96 flex-col gap-3 overflow-y-auto pr-1 [scrollbar-gutter:stable]">
           {[...groups].map(([characterId, jobs]) => {
             const character = characterOf(characterId);
             return (
