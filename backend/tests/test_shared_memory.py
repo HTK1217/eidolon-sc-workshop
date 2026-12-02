@@ -1,7 +1,7 @@
-"""Shared memory in text turns, driven through the text turn API: what the user tells one
-character reaches another's prompt as hearsay, and Jev's judgement decides whether a
-turn finds memories at all. The memory rules themselves are tested on the memories
-module (test_memories)."""
+"""Memory in text turns, driven through the text turn API: what the user tells one
+character stays in her book, and Jev's judgement decides whether a turn finds memories at
+all. What is relayed to another character is tested in `test_memory_relay`, and the memory
+rules themselves on the memories module (`test_memories`)."""
 
 import json
 
@@ -38,7 +38,7 @@ async def turn(client: httpx.AsyncClient, conversation_id: str, text: str) -> No
     assert events[-1]["type"] == "done", events[-1]
 
 
-async def test_what_the_user_told_mano_reaches_kogane_as_hearsay(make_client: ClientFactory):
+async def test_what_the_user_told_mano_is_not_in_koganes_prompt(make_client: ClientFactory):
     llm, background = FakeLLM(REPLY, REPLY), FakeBackgroundLLM(memorized(CAT))
     client = make_client(
         llm, retrieval_judge=FakeJudge(), embedder=FakeEmbedder(), reranker=FakeReranker("猫"),
@@ -49,10 +49,7 @@ async def test_what_the_user_told_mano_reaches_kogane_as_hearsay(make_client: Cl
     await turn(client, await start_conversation(client, "kogane"), "你知道我家的猫吗？")
 
     kogane = llm.prompts[-1]
-    memories = memories_section(context_of(kogane))
-    assert CAT in memories
-    line = next(line for line in memories.splitlines() if CAT in line)
-    assert "櫻木真乃" in line and "转述" in line
+    assert memories_section(context_of(kogane)) == ""
     # A new conversation carries only what memory retrieves, not the earlier conversation.
     assert [m.role for m in kogane] == ["system", "system", "system", "user"]
 
@@ -68,7 +65,7 @@ async def test_talk_of_the_users_own_life_retrieves_memories_only(
     )
 
     await turn(client, await start_conversation(client, "mano"), "我家的猫叫小白哦")
-    await turn(client, await start_conversation(client, "kogane"), "我家的猫最近总是半夜叫")
+    await turn(client, await start_conversation(client, "mano"), "我家的猫最近总是半夜叫")
 
     context = context_of(llm.prompts[-1])
     assert CAT in memories_section(context)

@@ -109,7 +109,7 @@ async def test_superseded_memories_are_listed_as_such_until_what_superseded_them
         background_llm=FakeBackgroundLLM(memorized(OSAKA), superseding(TOKYO, OSAKA)),
     )
     await turn(client, await start_conversation(client, "mano"), "我住在大阪")
-    await turn(client, await start_conversation(client, "kogane"), "我搬到东京了")
+    await turn(client, await start_conversation(client, "mano"), "我搬到东京了")
 
     listed = await memories(client)
     assert [(m["text"], m["superseded"]) for m in listed] == [(TOKYO, False), (OSAKA, True)]

@@ -2,13 +2,13 @@
 
 The judge model (`judge`) first judges what the user just said needs: nothing, so small
 talk costs no retrieval latency; memories only, when the user talks about their
-own life, for which the turn finds the memories of what they have told any of the
-characters; references, for which the reference sources (the story corpus, only episodes
+own life, for which the turn finds what this character herself remembers of it (what she
+was told, and what she heard from others, `memory`); references, for which the reference sources (the story corpus, only episodes
 the character is cast in; the character's facts; and the work facts all characters share,
 when there is a world setting) are searched by vector similarity and FTS5 full-text
 matching fused with RRF, the candidates reranked together, and the best few that are
 relevant enough go into the prompt, each under its source's heading, while the turn finds
-the user's memories alongside; or recall, for a question about how some past episode went,
+the character's memories alongside; or recall, for a question about how some past episode went,
 for which the episodes are recalled as the recall-story tool would, the lives and releases
 of the work facts reranked along with them, and the result goes into the prompt, saving
 the chat model a round of calling it. The story not telling how something went does not
@@ -165,8 +165,8 @@ def fts_turn_query(history: Sequence[Message], text: str) -> str:
 
 
 Need = Literal["nothing", "memories", "references", "recall"]
-"""What a turn needs looked up: nothing, the user's memories only, references from the
-reference sources along with the user's memories, or the recall of a past episode."""
+"""What a turn needs looked up: nothing, the character's memories only, references from the
+reference sources along with her memories, or the recall of a past episode."""
 
 
 class RetrievalJudge(Protocol):
@@ -420,7 +420,7 @@ class Retrieved:
     prompt: str | None
     """The prompt section carrying the references or recalled episodes, if any."""
     memories_prompt: str | None = None
-    """The prompt section carrying the user's memories relevant to the turn, if any."""
+    """The prompt section carrying the character's memories relevant to the turn, if any."""
     recalled: bool = False
     """Whether the recall-story tool already ran, so the chat model need not call it."""
     judged: Judged | None = None
@@ -470,7 +470,7 @@ class Retrieval:
         days: Days | None = None,
         recalling: Callable[[], None] = lambda: None,
     ) -> Retrieved:
-        """Look up what this turn needs, finding the user's memories through `memory`, and
+        """Look up what this turn needs, finding the character's memories through `memory`, and
         telling `recalling` as it begins recalling the story for her (GLOSSARY.md「查看」);
         and judge what it does to her affinity, in her `days` if she is in them, and whether
         it asks her for a photo, if asked to."""

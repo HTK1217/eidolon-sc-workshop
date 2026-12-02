@@ -1,10 +1,11 @@
 """Memory: what users tell the characters, kept across conversations.
 
 After each turn the background model reads the exchange and writes down, in Chinese,
-whatever the user revealed about themselves that is worth keeping. Each memory belongs
-to the user and names the character it was told to, its source character. All of a
-user's characters share their memories, and a character finding one told to someone
-else is asked to pass it on as hearsay (ADR-0002); users never share theirs.
+whatever the user revealed about themselves that is worth keeping. Each memory belongs to
+the character who remembers it (its owner), and names the character it was told to (its
+source): what the user tells one character is not known to another until it is relayed to
+her (`relay`), and then she remembers it as hearsay, from the one who told her, and can
+herself pass it on, three holders at most. Users never share theirs.
 
 A turn goes `begin` → `candidates` → `find` → `write_down`. The turn's query (see
 `memory_query`) is embedded once, by whoever takes the turn (`retrieval`), and the vector
@@ -379,11 +380,15 @@ class Memories:
         if pending := self._pending.get(user_id):
             await asyncio.wait(set(pending), timeout=SETTLE_TIMEOUT)
 
-    async def _candidates(self, user_id: str, query_vector: Sequence[float]) -> list[Memory]:
+    async def _candidates(
+        self, user_id: str, character_id: str, query_vector: Sequence[float]
+    ) -> list[Memory]:
         if (services := self._services) is None:
             return []
         try:
-            return await self._nearest(services.embedder, user_id, query_vector, CANDIDATES)
+            return await self._nearest(
+                services.embedder, user_id, query_vector, CANDIDATES, character_id
+            )
         except EmbeddingError:
             log.warning("embedding memories failed; replying without them", exc_info=True)
             return []
@@ -465,8 +470,8 @@ class Memories:
         character_id: str | None = None,
     ) -> list[Memory]:
         """As many as `limit` of the user's holding memories nearest a query embedded with
-        `embedder`, nearest first, only those told to the character `character_id` if given.
-        Raises EmbeddingError, embedding those not embedded yet."""
+        `embedder`, nearest first, only those `character_id` remembers if given. Raises
+        EmbeddingError, embedding those not embedded yet."""
         memories, stored = await self._db.read(
             self._kept_with_vectors, user_id, embedder.model
         )
@@ -481,20 +486,23 @@ class Memories:
         self,
         embedder: Embedder,
         user_id: str,
+        character_id: str,
         query_text: str,
         query_vector: Sequence[float] | None,
     ) -> list[Memory]:
-        """The memories the background model is shown: the user's holding memories nearest
-        `query_text`, embedded unless it already was (`query_vector`), or while that cannot
-        be embedded, their latest."""
+        """The memories the background model is shown: the holding memories `character_id`
+        remembers nearest `query_text`, embedded unless it already was (`query_vector`), or
+        while that cannot be embedded, their latest."""
         try:
             if query_vector is None:
                 query_vector = await embedder.embed_query(query_text)
-            return await self._nearest(embedder, user_id, query_vector, SHOWN_MEMORIES)
+            return await self._nearest(
+                embedder, user_id, query_vector, SHOWN_MEMORIES, character_id
+            )
         except EmbeddingError:
             log.warning("embedding the turn failed; the background model is shown the latest"
                         " memories", exc_info=True)
-            return _holding(await self.kept(user_id))[-SHOWN_MEMORIES:]
+            return _holding(await self.kept(user_id), character_id)[-SHOWN_MEMORIES:]
 
     def _write_down(
         self,
@@ -550,7 +558,8 @@ class Memories:
         try:
             character = self._characters[conversation.character_id]
             shown = await self._shown(
-                services.embedder, user_id, memory_query(history, text), query_vector
+                services.embedder, user_id, character.id, memory_query(history, text),
+                query_vector,
             )
             prompt = _extraction_prompt(character, history, text, reply, shown, now)
             answer = "".join([
@@ -861,10 +870,13 @@ class MemoryTurn:
         self._hold = hold
 
     async def candidates(self, query_vector: Sequence[float]) -> list[Memory]:
-        """As many as `CANDIDATES` of the user's holding memories nearest the turn's query
-        (see `memory_query`) embedded with the memories' embedder, nearest first, for
-        `find`; none if memory is off or the memories not embedded yet cannot be."""
-        return await self._memories._candidates(self._conversation.user_id, query_vector)
+        """As many as `CANDIDATES` of the holding memories the conversation's character
+        remembers nearest the turn's query (see `memory_query`) embedded with the memories'
+        embedder, nearest first, for `find`; none if memory is off or the memories not
+        embedded yet cannot be."""
+        return await self._memories._candidates(
+            self._conversation.user_id, self._conversation.character_id, query_vector
+        )
 
     async def find(self, query: str, candidates: Sequence[Memory]) -> str | None:
         """The prompt section carrying those of the `candidates` relevant to `query`, the
@@ -1016,10 +1028,10 @@ _POSTING = (
 
 
 def _holding(memories: Sequence[Memory], character_id: str | None = None) -> list[Memory]:
-    """Those of `memories` that still hold, only those told to `character_id` if given."""
+    """Those of `memories` that still hold, only those `character_id` remembers if given."""
     return [
         m for m in memories
-        if m.superseded_by is None and character_id in (None, m.source_character_id)
+        if m.superseded_by is None and character_id in (None, m.owner_character_id)
     ]
 
 
