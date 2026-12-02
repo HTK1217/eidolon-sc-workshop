@@ -302,6 +302,46 @@ def relay_target(
     return None
 
 
+@dataclass(frozen=True)
+class RelayHop:
+    """One character a memory is passed on to: who hears it, from whom, and how far from
+    the one first told."""
+
+    owner_character_id: str
+    heard_from_character_id: str
+    relay_depth: int
+
+
+def relay_chain(
+    memory_id: int,
+    origin_character_id: str,
+    characters: Mapping[str, Character],
+    world: World | None = None,
+    chance: float | None = None,
+    same_unit_chance: float | None = None,
+) -> list[RelayHop]:
+    """The characters the memory `memory_id` is passed on to, in order: each hop at
+    `chance` (`RELAY_CHANCE` unless given), to someone `same_unit_chance` of the time in
+    the unit of the one passing it on, never one already holding it, and no more than
+    `MAX_RELAY_HOLDERS` characters in all. The same every time."""
+    hops: list[RelayHop] = []
+    holders = {origin_character_id}
+    relayer = origin_character_id
+    while len(holders) < MAX_RELAY_HOLDERS:
+        hop = len(hops)
+        if not relay_rolls(memory_id, hop, chance):
+            break
+        target = relay_target(
+            memory_id, hop, relayer, holders, characters, world, same_unit_chance
+        )
+        if target is None:
+            break
+        hops.append(RelayHop(target, relayer, hop + 1))
+        holders.add(target)
+        relayer = target
+    return hops
+
+
 class Memories:
     """Every user's memories."""
 
@@ -767,43 +807,41 @@ class Memories:
                     (id, superseded.id, user_id, owner_character_id),
                 )
         for memory in list(added):
-            if (relayed := self._relay(db, memory, created_at)) is not None:
-                added.append(relayed)
+            added.extend(self._relay(db, memory, created_at))
         return added
 
     def _relay(
         self, db: sqlite3.Connection, memory: Memory, created_at: str
-    ) -> Memory | None:
-        """Pass what `memory` says on to one other character, if it is to be passed on and
-        there is anyone to pass it to; the memory they then hold, or None. She hears it
-        from the one who held it, as a snapshot of what was said then, and it supersedes
-        nothing of hers: what she remembers of her own stays until she hears otherwise."""
+    ) -> list[Memory]:
+        """Pass what `memory` says on to another character, and on from her, as far as the
+        chain goes; the memories they then hold, or none. She hears it from the one who
+        held it, as a snapshot of what was said then, and it supersedes nothing of hers:
+        what she remembers of her own stays until she hears otherwise."""
         if not self._relay_on:
-            return None
-        if not relay_rolls(memory.id, 0):
-            return None
-        holders = {memory.owner_character_id}
-        target = relay_target(
-            memory.id, 0, memory.owner_character_id, holders, self._characters, self._world
-        )
-        if target is None:
-            return None
-        cursor = db.execute(
-            "INSERT OR IGNORE INTO memories"
-            " (user_id, owner_character_id, source_character_id, conversation_id, text,"
-            "  created_at, learned_via, heard_from_character_id, relay_depth)"
-            " VALUES (?, ?, ?, ?, ?, ?, 'relay', ?, ?)",
-            (memory.user_id, target, memory.source_character_id, memory.conversation_id,
-             memory.text, created_at, memory.owner_character_id, memory.relay_depth + 1),
-        )
-        if cursor.rowcount == 0:
-            return None  # she already holds it
-        assert cursor.lastrowid is not None
-        return self._memory(
-            cursor.lastrowid, memory.user_id, target, memory.source_character_id,
-            memory.text, created_at, None, memory.conversation_id, "relay",
-            memory.owner_character_id, memory.relay_depth + 1,
-        )
+            return []
+        relayed: list[Memory] = []
+        for hop in relay_chain(
+            memory.id, memory.owner_character_id, self._characters, self._world
+        ):
+            cursor = db.execute(
+                "INSERT OR IGNORE INTO memories"
+                " (user_id, owner_character_id, source_character_id, conversation_id, text,"
+                "  created_at, learned_via, heard_from_character_id, relay_depth)"
+                " VALUES (?, ?, ?, ?, ?, ?, 'relay', ?, ?)",
+                (memory.user_id, hop.owner_character_id, memory.source_character_id,
+                 memory.conversation_id, memory.text, created_at,
+                 hop.heard_from_character_id, hop.relay_depth),
+            )
+            if cursor.rowcount == 0:
+                break  # she already holds it: no passing it on from her
+            assert cursor.lastrowid is not None
+            relayed.append(self._memory(
+                cursor.lastrowid, memory.user_id, hop.owner_character_id,
+                memory.source_character_id, memory.text, created_at, None,
+                memory.conversation_id, "relay", hop.heard_from_character_id,
+                hop.relay_depth,
+            ))
+        return relayed
 
     async def _vectors(
         self,
@@ -1162,13 +1200,14 @@ def _memories_prompt(
     lines = ["# 关于制作人的记忆", opening]
     for memory in memories:
         when = _date(datetime.fromisoformat(memory.created_at).astimezone(ZoneInfo(timezone)))
-        if memory.source_character_id == character.id:
+        if memory.learned_via == "told" and memory.source_character_id == character.id:
             lines.append(f"- {memory.text}（{when}，制作人对你说的）")
         else:
-            name = memory.source_character_name or ANOTHER_IDOL
+            source = memory.source_character_name or ANOTHER_IDOL
+            heard = memory.heard_from_character_name or source
             lines.append(
-                f"- {memory.text}（{when}，制作人对{name}说的，你是听{name}说的：提起时要用转述的口吻，"
-                f"例如「听{name}说……」，不要说成是制作人亲口告诉你的）"
+                f"- {memory.text}（{when}，制作人对{source}说的，你是听{heard}说的：提起时要用转述的口吻，"
+                f"例如「听{heard}说……」，不要说成是制作人亲口告诉你的）"
             )
     return "\n".join(lines)
 

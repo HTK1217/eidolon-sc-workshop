@@ -28,6 +28,7 @@ committed (ADR-0003).
 
 import asyncio
 import json
+import sqlite3
 import tomllib
 from collections.abc import AsyncIterator, Callable, Mapping, Sequence
 from dataclasses import dataclass
@@ -74,7 +75,8 @@ class MemoryEvalError(RuntimeError):
 
 @dataclass(frozen=True)
 class StartingMemory:
-    """A memory a case starts with, told to its source character."""
+    """A memory a case starts with, in the case's character's book; `source` is who it was
+    first told to, someone else making it one she heard of."""
 
     key: str
     source: str
@@ -485,7 +487,7 @@ async def _extract(
 ) -> ExtractionRun:
     scratch = _Scratch(path, characters, services)
     try:
-        keys = await scratch.start_with(case.memories)
+        keys = await scratch.start_with(case.memories, case.character)
         model = _RecordedBackground(services.background_llm)
         error = None
         try:
@@ -541,7 +543,7 @@ async def _recall(
         judge, sources, services.reranker, lambda: services.rerank_thresholds.references
     )
     try:
-        await scratch.start_with(case.memories)
+        await scratch.start_with(case.memories, case.character)
         turn = await scratch.memories.begin(
             await scratch.conversation(case.character), TIMEZONE, _ScriptedBackground(None)
         )
@@ -598,22 +600,28 @@ class _Scratch:
             )
         return self._conversations[character_id]
 
-    async def start_with(self, memories: Sequence[StartingMemory]) -> dict[str, int]:
-        """Make the user, then write `memories` down, each in a turn with its source
-        character, in order, superseding those it superseded; returns each one's id by
-        key."""
+    async def start_with(
+        self, memories: Sequence[StartingMemory], owner: str
+    ) -> dict[str, int]:
+        """Make the user, then write `memories` down in the `owner`'s book, in order,
+        superseding those it superseded; returns each one's id by key. A memory whose
+        `source` is someone else is set down as heard from her, as a relay would have
+        brought it: the case's character remembers it all the same."""
         self.user = (await self._store.create_user("评测用的制作人")).id
         for memory in memories:
             superseded = [m.text for m in memories if m.superseded_by == memory.key]
             model = _ScriptedBackground(memory.text, superseded)
             await self.take_turn(
-                memory.source, model, (), memory.text, _reply_message(0, "はい", "好的"),
+                owner, model, (), memory.text, _reply_message(0, "はい", "好的"),
             )
             if model.unseen:
                 raise MemoryEvalError(
                     f"预置的记忆 {memory.key} 要取代的记忆没有交给背景模型（只交给最相关的"
                     f" {SHOWN_MEMORIES} 条）：{'、'.join(model.unseen)}"
                 )
+            await self._database.write(
+                _mark_origin, self.user, owner, memory.text, memory.source
+            )
         ids = {m.text: m.id for m in await self.memories.entries(self.user)}
         if missing := [m.text for m in memories if m.text not in ids]:
             raise MemoryEvalError(f"预置的记忆没有写进去：{'、'.join(missing)}")
@@ -635,6 +643,21 @@ class _Scratch:
     async def aclose(self) -> None:
         await self.memories.aclose()
         await self._database.close()
+
+
+def _mark_origin(
+    db: sqlite3.Connection, user_id: str, owner: str, text: str, source: str
+) -> None:
+    """Set one of the owner's memories down as heard from `source`, when that is not her,
+    as a relay would have brought it."""
+    if source == owner:
+        return
+    db.execute(
+        "UPDATE memories SET source_character_id = ?, learned_via = 'relay',"
+        " heard_from_character_id = ?, relay_depth = 1"
+        " WHERE user_id = ? AND owner_character_id = ? AND text = ?",
+        (source, source, user_id, owner, text),
+    )
 
 
 class _ScriptedBackground:
