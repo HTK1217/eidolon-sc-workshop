@@ -4,31 +4,53 @@ import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { FailureNotice } from "@/components/app/FailureNotice";
-import { MarkedAvatar } from "@/components/app/MarkedAvatar";
 import { useDirectory, useWide } from "@/components/conversations/ConversationDirectory";
-import { Bubble, BubbleContent } from "@/components/ui/bubble";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty";
-import { Message, MessageContent, MessageHeader } from "@/components/ui/message";
 import { Spinner } from "@/components/ui/spinner";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { copy } from "@/i18n";
-import type { Character } from "@/lib/api";
 import {
   getWorkgroup,
   sayInWorkgroup,
+  startWorkgroupConversation,
   topicLineCount,
   updateWorkgroup,
   workgroupsChanged,
   type WorkgroupDetail,
-  type WorkgroupMessage,
 } from "@/lib/workgroups";
-import { Ja } from "@/theme/Ja";
-import { herVars, wallVars } from "@/theme/herVars";
-import { BackIcon, SendIcon, SettingsIcon } from "@/theme/icons";
+import { wallVars } from "@/theme/herVars";
+import {
+  BackIcon,
+  MemoriesIcon,
+  MoreIcon,
+  NewConversationIcon,
+  PastConversationsIcon,
+  SendIcon,
+  SettingsIcon,
+} from "@/theme/icons";
 
+import { WorkgroupHistoryDialog } from "./WorkgroupHistoryDialog";
 import { WorkgroupIcon } from "./WorkgroupIcon";
+import { WorkgroupMemoryDialog } from "./WorkgroupMemoryDialog";
+import { WorkgroupMessages } from "./WorkgroupMessages";
 import { WorkgroupSettings } from "./WorkgroupSettings";
 
 const t = copy.workgroups;
@@ -59,6 +81,10 @@ export function WorkgroupChat({
   const [sending, setSending] = useState(false);
   const [autoBusy, setAutoBusy] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [memoryOpen, setMemoryOpen] = useState(false);
+  const [askingNew, setAskingNew] = useState(false);
+  const [newBusy, setNewBusy] = useState(false);
   const [draft, setDraft] = useState("");
   const bottom = useRef<HTMLDivElement | null>(null);
 
@@ -151,6 +177,26 @@ export function WorkgroupChat({
     [autoBusy, group, groupId],
   );
 
+  const startNew = useCallback(() => {
+    if (!group || newBusy) return;
+    setNewBusy(true);
+    setSendFailed(false);
+    void startWorkgroupConversation(groupId).then(
+      (state) => {
+        setGroup(state);
+        setDraft("");
+        setAskingNew(false);
+        setNewBusy(false);
+        workgroupsChanged();
+      },
+      () => {
+        setAskingNew(false);
+        setNewBusy(false);
+        setSendFailed(true);
+      },
+    );
+  }, [group, groupId, newBusy]);
+
   const topicLines = group ? topicLineCount(group) : 0;
   // 这个群自己的壁纸：和一对一一样，从所选颜色推出一层淡底，只换 --her-wall。
   const wall = group?.background_color ? wallVars(group.background_color) : undefined;
@@ -194,6 +240,32 @@ export function WorkgroupChat({
         >
           <SettingsIcon aria-hidden />
         </Button>
+        <DropdownMenu>
+          <DropdownMenuTrigger
+            render={
+              <Button variant="ghost" size="icon-lg" aria-label={t.more} disabled={!group} />
+            }
+          >
+            <MoreIcon aria-hidden />
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end">
+            <DropdownMenuItem
+              disabled={!group || group.messages.length === 0 || newBusy}
+              onClick={() => setAskingNew(true)}
+            >
+              <NewConversationIcon aria-hidden />
+              {t.newConversation}
+            </DropdownMenuItem>
+            <DropdownMenuItem onClick={() => setHistoryOpen(true)}>
+              <PastConversationsIcon aria-hidden />
+              {t.history}
+            </DropdownMenuItem>
+            <DropdownMenuItem onClick={() => setMemoryOpen(true)}>
+              <MemoriesIcon aria-hidden />
+              {t.memory}
+            </DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
       </header>
 
       {group?.auto_on && (
@@ -228,9 +300,7 @@ export function WorkgroupChat({
           </Empty>
         ) : (
           <div className="flex w-full flex-col gap-1">
-            {lineGroups(group.messages).map((line) => (
-              <LineGroup key={line.messages[0].id} line={line} byId={byId} />
-            ))}
+            <WorkgroupMessages messages={group.messages} byId={byId} />
             <div ref={bottom} />
           </div>
         )}
@@ -274,135 +344,52 @@ export function WorkgroupChat({
       </div>
 
       {group && (
-        <WorkgroupSettings
-          group={group}
-          open={settingsOpen}
-          onOpenChange={setSettingsOpen}
-          onSaved={(updated) => {
-            setGroup(updated);
-            workgroupsChanged();
-          }}
-          onDissolved={() => {
-            workgroupsChanged();
-            router.replace("/workgroups");
-          }}
-        />
+        <>
+          <WorkgroupHistoryDialog
+            groupId={groupId}
+            open={historyOpen}
+            onOpenChange={setHistoryOpen}
+          />
+          <WorkgroupMemoryDialog
+            groupId={groupId}
+            open={memoryOpen}
+            onOpenChange={setMemoryOpen}
+          />
+          <WorkgroupSettings
+            group={group}
+            open={settingsOpen}
+            onOpenChange={setSettingsOpen}
+            onSaved={(updated) => {
+              setGroup(updated);
+              workgroupsChanged();
+            }}
+            onDissolved={() => {
+              workgroupsChanged();
+              router.replace("/workgroups");
+            }}
+          />
+          <AlertDialog open={askingNew} onOpenChange={setAskingNew}>
+            <AlertDialogContent>
+              <AlertDialogHeader>
+                <AlertDialogTitle>{t.newConversationTitle}</AlertDialogTitle>
+                <AlertDialogDescription>
+                  {t.newConversationDescription}
+                </AlertDialogDescription>
+              </AlertDialogHeader>
+              <AlertDialogFooter>
+                <AlertDialogCancel disabled={newBusy}>
+                  {copy.common.cancel}
+                </AlertDialogCancel>
+                <AlertDialogAction onClick={startNew} disabled={newBusy}>
+                  {newBusy ? t.startingNew : t.newConversationConfirm}
+                </AlertDialogAction>
+              </AlertDialogFooter>
+            </AlertDialogContent>
+          </AlertDialog>
+        </>
       )}
     </div>
   );
 }
 
-type LineGroup = { speaker: string; messages: WorkgroupMessage[] };
 
-/** 同一个人连着说的几句成一组：头像、名字和时间只出现在这一组的第一条和最后一条旁边。 */
-function lineGroups(messages: WorkgroupMessage[]): LineGroup[] {
-  const groups: LineGroup[] = [];
-  for (const message of messages) {
-    const last = groups.at(-1);
-    if (last?.speaker === message.speaker) last.messages.push(message);
-    else groups.push({ speaker: message.speaker, messages: [message] });
-  }
-  return groups;
-}
-
-/**
- * 一组她的话，或一组制作人的话（DESIGN.md「Chat bubbles」）：她在左边，36px 头像、名字旁她颜色的
- * 小圆点，白底气泡里日语原文 + 中文字幕；制作人的话在右边，墨水气泡。时间只在这一组最后一条外面。
- */
-function LineGroup({ line, byId }: { line: LineGroup; byId: Map<string, Character> }) {
-  const last = line.messages[line.messages.length - 1];
-  const character = byId.get(line.speaker);
-  const time = (
-    <time className="shrink-0 pb-0.5 text-meta text-muted-foreground tabular-nums">
-      {clock(last.created_at)}
-    </time>
-  );
-
-  // 和一对一的 Bubbled 一样，一条消息一个 Message：同一个人连着说的几句靠 joinsPrevious/
-  // joinsNext 的圆角连成一组，头像、名字只在组首，时刻只在组尾。这样气泡宽度按整行算，
-  // 不会因为外面多套一层窄的 flex 列而把「我知道了啦」挤成两三个字一行。
-  return (
-    <>
-      {line.messages.map((message, index) => {
-        const first = index === 0;
-        const final = index === line.messages.length - 1;
-        if (line.speaker === "user") {
-          return (
-            <Message key={message.id} align="end" className={first ? "mt-2" : undefined}>
-              <div className="flex min-w-0 flex-1 items-end justify-end gap-1.5">
-                {final && time}
-                <Bubble
-                  variant="producer"
-                  align="end"
-                  joinsPrevious={!first}
-                  joinsNext={!final}
-                >
-                  <BubbleContent>
-                    <p className="whitespace-pre-wrap text-body">{message.text}</p>
-                  </BubbleContent>
-                </Bubble>
-              </div>
-            </Message>
-          );
-        }
-        return (
-          <Message key={message.id} align="start" className={first ? "mt-2" : undefined}>
-            {first ? (
-              <MarkedAvatar
-                name={character?.name ?? message.name}
-                src={character?.avatar_url ?? null}
-                size="bubble"
-              />
-            ) : (
-              <span aria-hidden className="w-bubble-avatar shrink-0" />
-            )}
-            <MessageContent className="gap-1">
-              {first && (
-                <MessageHeader className="px-1">
-                  <span className="flex items-center gap-1.5">
-                    <span
-                      aria-hidden
-                      style={character ? herVars(character.color) : undefined}
-                      className={
-                        character
-                          ? "size-1.5 shrink-0 rounded-full bg-her-mark"
-                          : "size-1.5 shrink-0 rounded-full bg-muted-foreground"
-                      }
-                    />
-                    <span className="font-medium text-foreground">{message.name}</span>
-                  </span>
-                </MessageHeader>
-              )}
-              <div className="flex min-w-0 items-end gap-1.5">
-                <Bubble
-                  variant="her"
-                  align="start"
-                  joinsPrevious={!first}
-                  joinsNext={!final}
-                >
-                  <BubbleContent>
-                    <p className="whitespace-pre-wrap text-japanese-line">
-                      <Ja>{message.text}</Ja>
-                    </p>
-                    {message.zh && (
-                      <p className="whitespace-pre-wrap text-subtitle text-muted-foreground">
-                        {message.zh}
-                      </p>
-                    )}
-                  </BubbleContent>
-                </Bubble>
-                {final && time}
-              </div>
-            </MessageContent>
-          </Message>
-        );
-      })}
-    </>
-  );
-}
-
-/** 气泡旁的时刻，写成 8:49（同一对一对话页，`ConversationView` 的 `clock`）。 */
-function clock(at: string): string {
-  const date = new Date(at);
-  return `${date.getHours()}:${String(date.getMinutes()).padStart(2, "0")}`;
-}

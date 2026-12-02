@@ -52,10 +52,39 @@ export type WorkgroupDetail = WorkgroupSummary & {
   topic_lines: number;
   /** Whether her replies to the latest line are still being written. */
   replying: boolean;
+  /** The conversation being spoken in now; older ones are history. */
+  session_id: string;
   next_auto_at: string | null;
   /** Why the automatic talk stopped: max_lines, ended, no_one, no_members, or off by hand. */
   auto_stop_reason: string | null;
   messages: WorkgroupMessage[];
+};
+
+/** One conversation of a group, as the history panel lists it. */
+export type WorkgroupConversation = {
+  id: string;
+  created_at: string;
+  current: boolean;
+  message_count: number;
+  first_user_text: string | null;
+  last_message: { speaker: string; text: string; zh: string } | null;
+};
+
+/** One past conversation with all its lines. */
+export type WorkgroupPastConversation = {
+  id: string;
+  created_at: string;
+  messages: WorkgroupMessage[];
+};
+
+/** Something a group remembers about the producer; only the owner's own memories it can supersede. */
+export type WorkgroupMemory = {
+  id: number;
+  character_id: string;
+  character_name: string | null;
+  text: string;
+  created_at: string;
+  superseded: boolean;
 };
 
 /** What one may change about a group; only what is given is changed. */
@@ -115,6 +144,60 @@ export async function sayInWorkgroup(
       body: JSON.stringify({ text }),
     }),
   );
+}
+
+export async function startWorkgroupConversation(
+  groupId: string,
+): Promise<WorkgroupDetail> {
+  return json(
+    await api(`/api/groups/${encodeURIComponent(groupId)}/conversations`, {
+      method: "POST",
+    }),
+  );
+}
+
+export async function listWorkgroupConversations(
+  groupId: string,
+): Promise<WorkgroupConversation[]> {
+  return json(
+    await api(`/api/groups/${encodeURIComponent(groupId)}/conversations`),
+  );
+}
+
+export async function getWorkgroupConversation(
+  groupId: string,
+  sessionId: string,
+): Promise<WorkgroupPastConversation> {
+  return json(
+    await api(
+      `/api/groups/${encodeURIComponent(groupId)}/conversations/${encodeURIComponent(sessionId)}`,
+    ),
+  );
+}
+
+export async function listWorkgroupMemories(
+  groupId: string,
+): Promise<WorkgroupMemory[]> {
+  const found = await json<{ memories: WorkgroupMemory[] }>(
+    await api(`/api/groups/${encodeURIComponent(groupId)}/memories`),
+  );
+  return found.memories;
+}
+
+export async function deleteWorkgroupMemory(
+  groupId: string,
+  memoryId: number,
+): Promise<void> {
+  await api(
+    `/api/groups/${encodeURIComponent(groupId)}/memories/${memoryId}`,
+    { method: "DELETE" },
+  );
+}
+
+export async function clearWorkgroupMemories(groupId: string): Promise<void> {
+  await api(`/api/groups/${encodeURIComponent(groupId)}/memories`, {
+    method: "DELETE",
+  });
 }
 
 export async function dissolveWorkgroup(groupId: string): Promise<void> {
