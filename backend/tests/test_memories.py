@@ -183,6 +183,23 @@ async def test_a_memory_of_a_character_since_removed_stays_hers(
     assert (cat.source_character_id, cat.source_character_name) == ("mano", None)
 
 
+async def test_reaching_out_and_posting_use_only_her_own_memories(
+    world: World, make_memories: MemoriesFactory
+):
+    """Mano's news does not go into Kogane's reach-out, nor into her moment."""
+    memories = make_memories(memorized(DOG), memorized(CAT))
+    await tell(memories, world, await world.conversation("mano"), "我养了一只狗")
+    await tell(memories, world, await world.conversation("kogane"), "我家的猫叫小白")
+
+    kogane = await world.conversation("kogane")
+    reaching_out = await memories.for_reaching_out(kogane, TZ, "猫")
+    posting = await memories.for_reaching_out(kogane, TZ, "猫", posting=True)
+
+    assert CAT in reaching_out and DOG not in reaching_out
+    assert CAT in posting and DOG not in posting
+    assert "朋友圈" in posting
+
+
 async def test_one_users_memories_never_reach_another_user(
     world: World, make_memories: MemoriesFactory
 ):

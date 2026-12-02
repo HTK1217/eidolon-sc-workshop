@@ -653,7 +653,7 @@ class Letters:
         ).fetchone()
         memories = [
             text for (text,) in db.execute(
-                "SELECT text FROM memories WHERE user_id = ? AND source_character_id = ?"
+                "SELECT text FROM memories WHERE user_id = ? AND owner_character_id = ?"
                 " AND superseded_by IS NULL ORDER BY created_at DESC, id DESC LIMIT ?",
                 (user_id, character_id, MEMORIES),
             )
