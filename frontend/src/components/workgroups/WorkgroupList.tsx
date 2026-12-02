@@ -19,7 +19,7 @@ import { cn } from "@/lib/utils";
 import { PlusIcon } from "@/theme/icons";
 
 import { CreateWorkgroupDialog } from "./CreateWorkgroupDialog";
-import { WorkgroupAvatars } from "./WorkgroupAvatars";
+import { WorkgroupIcon } from "./WorkgroupIcon";
 
 const t = copy.workgroups;
 
@@ -110,7 +110,7 @@ export function WorkgroupList({ selectedId }: { selectedId: string | null }) {
                     group.id === selectedId ? "bg-muted" : "hover:bg-muted/60",
                   )}
                 >
-                  <WorkgroupAvatars members={group.members} characters={byId} size="sm" />
+                  <WorkgroupIcon group={group} characters={byId} />
                   <span className="flex min-w-0 flex-1 flex-col gap-0.5">
                     <span className="flex items-baseline gap-2">
                       <span className="min-w-0 flex-1 truncate text-row-name">{group.name}</span>

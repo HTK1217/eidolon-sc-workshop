@@ -35,6 +35,10 @@ export type WorkgroupSummary = {
   interval_s: number;
   max_lines: number;
   created_at: string;
+  /** Each group's own chat wallpaper colour, `#rrggbb`; null for the neutral default. */
+  background_color: string | null;
+  /** The group's own icon; null to show its members' avatars instead. */
+  icon_url: string | null;
   members: WorkgroupMember[];
   /** The latest line, or null before anyone said anything. */
   preview: WorkgroupMessage | null;
@@ -61,6 +65,8 @@ export type WorkgroupChanges = {
   auto_on?: boolean;
   interval_s?: number;
   max_lines?: number;
+  /** `""` goes back to the default; a colour must be `#rrggbb`. */
+  background_color?: string | null;
 };
 
 export async function listWorkgroups(): Promise<WorkgroupSummary[]> {
@@ -113,6 +119,26 @@ export async function sayInWorkgroup(
 
 export async function dissolveWorkgroup(groupId: string): Promise<void> {
   await api(`/api/groups/${encodeURIComponent(groupId)}`, { method: "DELETE" });
+}
+
+/** Keep `dataUrl`, already square and small, as the group's own icon; the group as it is now. */
+export async function uploadWorkgroupIcon(
+  groupId: string,
+  dataUrl: string,
+): Promise<WorkgroupDetail> {
+  return json(
+    await api(`/api/groups/${encodeURIComponent(groupId)}/icon`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ data: dataUrl }),
+    }),
+  );
+}
+
+export async function removeWorkgroupIcon(groupId: string): Promise<WorkgroupDetail> {
+  return json(
+    await api(`/api/groups/${encodeURIComponent(groupId)}/icon`, { method: "DELETE" }),
+  );
 }
 
 /** The current topic's lines of hers, as the automatic talk's counter shows them. */

@@ -25,10 +25,10 @@ import {
   type WorkgroupMessage,
 } from "@/lib/workgroups";
 import { Ja } from "@/theme/Ja";
-import { herVars } from "@/theme/herVars";
+import { herVars, wallVars } from "@/theme/herVars";
 import { BackIcon, SendIcon, SettingsIcon } from "@/theme/icons";
 
-import { WorkgroupAvatars } from "./WorkgroupAvatars";
+import { WorkgroupIcon } from "./WorkgroupIcon";
 import { WorkgroupSettings } from "./WorkgroupSettings";
 
 const t = copy.workgroups;
@@ -152,16 +152,23 @@ export function WorkgroupChat({
   );
 
   const topicLines = group ? topicLineCount(group) : 0;
+  // 这个群自己的壁纸：和一对一一样，从所选颜色推出一层淡底，只换 --her-wall。
+  const wall = group?.background_color ? wallVars(group.background_color) : undefined;
+  const wallpaper = group?.background_color ? "bg-her-wall" : "bg-background";
 
   return (
-    <div className="flex h-full flex-col bg-background text-foreground">
-      <header className="flex min-h-14 shrink-0 items-center gap-2 border-b px-3 py-2">
+    <div style={wall} className="flex h-full flex-col bg-background text-foreground">
+      <header className={`flex min-h-14 shrink-0 items-center gap-2 border-b px-3 py-2 ${wallpaper}`}>
         {!wide && (
           <Button variant="ghost" size="icon-lg" onClick={back} aria-label={t.back}>
             <BackIcon aria-hidden />
           </Button>
         )}
-        <WorkgroupAvatars members={group?.members ?? []} characters={byId} size="bubble" />
+        {group ? (
+          <WorkgroupIcon group={group} characters={byId} />
+        ) : (
+          <WorkgroupIcon group={{ icon_url: null, members: [] }} characters={byId} />
+        )}
         <div className="min-w-0 flex-1">
           <h1 className="truncate text-header-name">{group?.name ?? t.title}</h1>
           <p className="truncate text-meta text-muted-foreground">
@@ -201,7 +208,9 @@ export function WorkgroupChat({
         </div>
       )}
 
-      <div className="min-h-0 flex-1 overflow-y-auto bg-muted/30 px-3 py-4">
+      <div
+        className={`min-h-0 flex-1 overflow-y-auto px-3 py-4 ${wallpaper === "bg-her-wall" ? "bg-her-wall" : "bg-muted/30"}`}
+      >
         {failed && !group ? (
           <div className="mx-auto w-full max-w-3xl">
             <FailureNotice failure={{ message: t.loadFailed, signedOut: false }} />
@@ -219,8 +228,8 @@ export function WorkgroupChat({
           </Empty>
         ) : (
           <div className="mx-auto flex w-full max-w-3xl flex-col gap-3">
-            {group.messages.map((message) => (
-              <Line key={message.id} message={message} byId={byId} />
+            {lineGroups(group.messages).map((line) => (
+              <LineGroup key={line.messages[0].id} line={line} byId={byId} />
             ))}
             <div ref={bottom} />
           </div>
@@ -283,30 +292,60 @@ export function WorkgroupChat({
   );
 }
 
-/** 这一句：她在左边，有头像、名字和她颜色的小圆点；用户的话在右边，用制作人的墨水。 */
-function Line({
-  message,
-  byId,
-}: {
-  message: WorkgroupMessage;
-  byId: Map<string, Character>;
-}) {
-  if (message.speaker === "user") {
+type LineGroup = { speaker: string; messages: WorkgroupMessage[] };
+
+/** 同一个人连着说的几句成一组：头像、名字和时间只出现在这一组的第一条和最后一条旁边。 */
+function lineGroups(messages: WorkgroupMessage[]): LineGroup[] {
+  const groups: LineGroup[] = [];
+  for (const message of messages) {
+    const last = groups.at(-1);
+    if (last?.speaker === message.speaker) last.messages.push(message);
+    else groups.push({ speaker: message.speaker, messages: [message] });
+  }
+  return groups;
+}
+
+/**
+ * 一组她的话，或一组制作人的话（DESIGN.md「Chat bubbles」）：她在左边，36px 头像、名字旁她颜色的
+ * 小圆点，白底气泡里日语原文 + 中文字幕；制作人的话在右边，墨水气泡。时间只在这一组最后一条外面。
+ */
+function LineGroup({ line, byId }: { line: LineGroup; byId: Map<string, Character> }) {
+  const last = line.messages[line.messages.length - 1];
+  const time = (
+    <time
+      dateTime={last.created_at}
+      className={`px-1 text-meta text-muted-foreground ${line.speaker === "user" ? "text-right" : ""}`}
+    >
+      {formatTimestamp(last.created_at, { format: "auto", now: new Date() })}
+    </time>
+  );
+
+  if (line.speaker === "user") {
     return (
-      <div className="flex justify-end">
-        <Bubble variant="producer" align="end">
-          <BubbleContent>
-            <p className="whitespace-pre-wrap text-body">{message.text}</p>
-          </BubbleContent>
-        </Bubble>
+      <div className="flex flex-col items-end gap-1">
+        {line.messages.map((message, index) => (
+          <Bubble
+            key={message.id}
+            variant="producer"
+            align="end"
+            joinsPrevious={index > 0}
+            joinsNext={index < line.messages.length - 1}
+          >
+            <BubbleContent>
+              <p className="whitespace-pre-wrap text-body">{message.text}</p>
+            </BubbleContent>
+          </Bubble>
+        ))}
+        {time}
       </div>
     );
   }
-  const character = byId.get(message.speaker);
+
+  const character = byId.get(line.speaker);
   return (
     <div className="flex items-start gap-2">
       <MarkedAvatar
-        name={character?.name ?? message.name}
+        name={character?.name ?? last.name}
         src={character?.avatar_url ?? null}
         size="bubble"
       />
@@ -321,23 +360,29 @@ function Line({
                 : "size-1.5 shrink-0 rounded-full bg-muted-foreground"
             }
           />
-          <span className="font-medium text-foreground">{message.name}</span>
-          <time dateTime={message.created_at}>
-            {formatTimestamp(message.created_at, { format: "auto", now: new Date() })}
-          </time>
+          <span className="font-medium text-foreground">{last.name}</span>
         </span>
-        <Bubble variant="her" align="start">
-          <BubbleContent>
-            <p className="whitespace-pre-wrap text-japanese-line">
-              <Ja>{message.text}</Ja>
-            </p>
-            {message.zh && (
-              <p className="whitespace-pre-wrap text-subtitle text-muted-foreground">
-                {message.zh}
+        {line.messages.map((message, index) => (
+          <Bubble
+            key={message.id}
+            variant="her"
+            align="start"
+            joinsPrevious={index > 0}
+            joinsNext={index < line.messages.length - 1}
+          >
+            <BubbleContent>
+              <p className="whitespace-pre-wrap text-japanese-line">
+                <Ja>{message.text}</Ja>
               </p>
-            )}
-          </BubbleContent>
-        </Bubble>
+              {message.zh && (
+                <p className="whitespace-pre-wrap text-subtitle text-muted-foreground">
+                  {message.zh}
+                </p>
+              )}
+            </BubbleContent>
+          </Bubble>
+        ))}
+        {time}
       </div>
     </div>
   );

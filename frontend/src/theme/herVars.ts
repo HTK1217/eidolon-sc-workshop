@@ -30,6 +30,14 @@ export function herVars(color: string): CSSProperties {
 }
 
 /**
+ * 一个群自己的聊天壁纸：由制作人选的背景色推出和一对一同样的一层淡底（`imageColorScale().wall`），
+ * 只给 `--her-wall`，不换 subtree 里的 primary/ring，群聊的按钮和焦点环仍是中性的。
+ */
+export function wallVars(color: string): CSSProperties {
+  return { "--her-wall": ld(imageColorScale(color).wall) } as CSSProperties;
+}
+
+/**
  * 信（GLOSSARY.md「信」）上她的颜色：信纸、信封固定浅色，只有一份。封蜡用分享图色带的那一对（原色和上面的字），
  * 信封上她的名字和署名用浅色模式的 accent（在纸面上写她颜色的字，≥ 4.5）。
  */

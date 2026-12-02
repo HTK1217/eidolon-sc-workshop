@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { imageColorScale } from "@/lib/imageColor";
 
-import { herVars, ld } from "./herVars";
+import { herVars, ld, wallVars } from "./herVars";
 
 // herVars() 只是把 imageColorScale() 的结果按名字摆出来，没有按颜色分的分支：
 // 用一种印象色就够了。各种印象色推算出的色阶是否达标，由 imageColor.test.ts 检查。
@@ -39,5 +39,16 @@ describe("herVars", () => {
     // 只注入 shadcn 的 primary 和焦点环、--her-* 变量；旧主题的 --color-* 强调色不再注入。
     const names = Object.keys(vars);
     expect(names.filter((n) => !n.startsWith("--her-")).sort()).toEqual(["--primary", "--primary-foreground", "--ring"]);
+  });
+});
+
+describe("wallVars", () => {
+  it("工作群的背景只换 --her-wall，不动按钮和焦点环的颜色", () => {
+    const s = imageColorScale(COLOR);
+    const vars = wallVars(COLOR) as Record<string, string>;
+
+    expect(vars).toEqual({ "--her-wall": ld(s.wall) });
+    expect(Object.keys(vars)).not.toContain("--primary");
+    expect(Object.keys(vars)).not.toContain("--ring");
   });
 });

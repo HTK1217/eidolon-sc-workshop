@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 import { useDirectory } from "@/components/conversations/ConversationDirectory";
 import {
@@ -35,11 +35,15 @@ import { Switch } from "@/components/ui/switch";
 import { copy } from "@/i18n";
 import {
   dissolveWorkgroup,
+  removeWorkgroupIcon,
   updateWorkgroup,
+  uploadWorkgroupIcon,
   type WorkgroupDetail,
 } from "@/lib/workgroups";
+import { PhotoIcon, TrashIcon } from "@/theme/icons";
 
 import { MemberPicker } from "./MemberPicker";
+import { WorkgroupIcon } from "./WorkgroupIcon";
 
 const t = copy.workgroups;
 const MOST = 10;
@@ -60,14 +64,22 @@ export function WorkgroupSettings({
   onDissolved: () => void;
 }) {
   const { characters } = useDirectory();
+  const byId = useMemo(
+    () => new Map((characters ?? []).map((character) => [character.id, character])),
+    [characters],
+  );
   const [name, setName] = useState(group.name);
   const [chosen, setChosen] = useState<string[]>(group.members.map((m) => m.id));
   const [auto, setAuto] = useState(group.auto_on);
   const [intervalS, setIntervalS] = useState(String(group.interval_s));
   const [maxLines, setMaxLines] = useState(String(group.max_lines));
+  const [colour, setColour] = useState(group.background_color ?? "");
   const [busy, setBusy] = useState(false);
+  const [iconBusy, setIconBusy] = useState(false);
+  const [iconFailed, setIconFailed] = useState(false);
   const [failed, setFailed] = useState<string | null>(null);
   const [askingDissolve, setAskingDissolve] = useState(false);
+  const iconInput = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     if (!open) return;
@@ -76,8 +88,11 @@ export function WorkgroupSettings({
     setAuto(group.auto_on);
     setIntervalS(String(group.interval_s));
     setMaxLines(String(group.max_lines));
+    setColour(group.background_color ?? "");
     setFailed(null);
     setBusy(false);
+    setIconBusy(false);
+    setIconFailed(false);
     // 只在这一页打开、或换了群时重置；开着时页面每两秒重读一次，不能把正在改的输入冲掉。
   }, [open, group.id]);
 
@@ -100,6 +115,7 @@ export function WorkgroupSettings({
         auto_on: auto,
         interval_s: intervalValue,
         max_lines: maxValue,
+        background_color: colour,
       });
       onSaved(updated);
       onOpenChange(false);
@@ -107,6 +123,32 @@ export function WorkgroupSettings({
       setFailed(t.settingsFailed);
     } finally {
       setBusy(false);
+    }
+  }
+
+  async function chooseIcon(file: File) {
+    setIconBusy(true);
+    setIconFailed(false);
+    try {
+      const picture = await squareDataUrl(file);
+      onSaved(await uploadWorkgroupIcon(group.id, picture));
+    } catch {
+      setIconFailed(true);
+    } finally {
+      setIconBusy(false);
+      if (iconInput.current) iconInput.current.value = "";
+    }
+  }
+
+  async function clearIcon() {
+    setIconBusy(true);
+    setIconFailed(false);
+    try {
+      onSaved(await removeWorkgroupIcon(group.id));
+    } catch {
+      setIconFailed(true);
+    } finally {
+      setIconBusy(false);
     }
   }
 
@@ -142,6 +184,72 @@ export function WorkgroupSettings({
                 onChange={(event) => setName(event.target.value)}
                 maxLength={40}
               />
+            </Field>
+            <Field>
+              <FieldLabel>{t.icon}</FieldLabel>
+              <div className="flex flex-wrap items-center gap-3">
+                <WorkgroupIcon group={group} characters={byId} size="lg" />
+                <div className="flex flex-wrap items-center gap-2">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => iconInput.current?.click()}
+                    disabled={iconBusy}
+                  >
+                    {iconBusy ? <Spinner /> : <PhotoIcon aria-hidden />}
+                    {iconBusy ? t.changingIcon : t.chooseIcon}
+                  </Button>
+                  {group.icon_url && (
+                    <Button
+                      type="button"
+                      variant="ghost-destructive"
+                      size="sm"
+                      onClick={clearIcon}
+                      disabled={iconBusy}
+                    >
+                      <TrashIcon aria-hidden />
+                      {t.removeIcon}
+                    </Button>
+                  )}
+                </div>
+              </div>
+              <input
+                ref={iconInput}
+                type="file"
+                accept="image/*"
+                className="sr-only"
+                aria-label={t.chooseIcon}
+                onChange={(event) => {
+                  const file = event.target.files?.[0];
+                  if (file) void chooseIcon(file);
+                }}
+              />
+              <FieldDescription>{t.iconHint}</FieldDescription>
+              {iconFailed && <p className="text-meta text-destructive">{t.iconFailed}</p>}
+            </Field>
+            <Field>
+              <FieldLabel htmlFor="workgroup-background">{t.background}</FieldLabel>
+              <div className="flex flex-wrap items-center gap-2">
+                <input
+                  id="workgroup-background"
+                  type="color"
+                  value={colour || "#f5f5f5"}
+                  onChange={(event) => setColour(event.target.value)}
+                  className="size-8 cursor-pointer rounded-lg border border-input bg-transparent p-0.5"
+                  aria-label={t.background}
+                />
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => setColour("")}
+                  disabled={!colour}
+                >
+                  {t.resetBackground}
+                </Button>
+              </div>
+              <FieldDescription>{t.backgroundHint}</FieldDescription>
             </Field>
             <Field>
               <FieldLabel>
@@ -248,5 +356,32 @@ export function WorkgroupSettings({
       </AlertDialog>
     </>
   );
+}
+
+/** 把本地图裁成正方形、缩到 256 的 WebP，读成 data URL 交给后端：上传小，列表和群聊里也清楚。 */
+async function squareDataUrl(file: File): Promise<string> {
+  const bitmap = await createImageBitmap(file);
+  try {
+    const side = Math.min(bitmap.width, bitmap.height);
+    const canvas = document.createElement("canvas");
+    canvas.width = 256;
+    canvas.height = 256;
+    const context = canvas.getContext("2d");
+    if (!context) throw new Error("画布不可用");
+    context.drawImage(
+      bitmap,
+      (bitmap.width - side) / 2,
+      (bitmap.height - side) / 2,
+      side,
+      side,
+      0,
+      0,
+      256,
+      256,
+    );
+    return canvas.toDataURL("image/webp", 0.9);
+  } finally {
+    bitmap.close();
+  }
 }
 
