@@ -81,11 +81,13 @@ from eidolon.store import (
     write_profile,
 )
 
-FORMAT = 5
+FORMAT = 6
 """The newest format this version reads, and the one it exports. Changing the format adds
 one to it, and keeps reading the older ones: 2 added her reach-outs (`reach_outs`), 3 her
 being unwell among the events (`unwell`) and the periods the user wrote down (`cycles`), 4
-the producer's city in the profile (`city`), 5 the letters she wrote (`letters`)."""
+the producer's city in the profile (`city`), 5 the letters she wrote (`letters`), 6 who
+remembers each memory and whether she heard it (`owner_character_id`, `learned_via`,
+`heard_from_character_id`, `relay_depth`)."""
 
 REACH_OUTS_SINCE = 2
 """The format whose conversations first held her reach-outs: before it, none may."""
@@ -101,6 +103,10 @@ CITY_SINCE = 4
 
 LETTERS_SINCE = 5
 """The format whose packages first held the letters she wrote: before it, none may."""
+
+MEMORY_OWNERS_SINCE = 6
+"""The format whose memories first say who remembers them: before it, a memory belongs to
+the character it was told to and was told, not relayed."""
 
 Category = Literal["conversations", "photos", "memories", "profile", "cycles", "letters"]
 CATEGORIES: tuple[Category, ...] = get_args(Category)
@@ -502,6 +508,11 @@ class PackagedConversation(_Strict):
 
 class PackagedMemory(_Strict):
     id: PackageId
+    owner_character_id: Annotated[str, Field(min_length=1, max_length=100)] | None = None
+    """The character who remembers it; None in a package from before ownership, where it
+    belongs to the one it was told to."""
+    owner_character_name: Annotated[str, Field(max_length=100)] | None = None
+    """Her name where it was exported, for whoever reads the package."""
     source_character_id: Annotated[str, Field(min_length=1, max_length=100)]
     source_character_name: Annotated[str, Field(max_length=100)] | None
     """Her name where it was exported, for whoever reads the package; None if she was no
@@ -511,6 +522,21 @@ class PackagedMemory(_Strict):
     text: Annotated[str, Field(min_length=1, max_length=MAX_MEMORY_LENGTH)]
     created_at: Time
     superseded_by: PackageId | None
+    learned_via: Literal["told", "relay"] = "told"
+    """`told` when she was told it, `relay` when she heard it from someone else."""
+    heard_from_character_id: Annotated[str, Field(min_length=1, max_length=100)] | None = None
+    heard_from_character_name: Annotated[str, Field(max_length=100)] | None = None
+    relay_depth: Annotated[StrictInt, Field(ge=0, le=2)] = 0
+
+    @model_validator(mode="after")
+    def _relayed_says_from_whom(self) -> "PackagedMemory":
+        if self.learned_via == "relay" and self.heard_from_character_id is None:
+            raise ValueError("a relayed memory without who she heard it from")
+        if self.learned_via == "told" and (
+            self.heard_from_character_id is not None or self.relay_depth != 0
+        ):
+            raise ValueError("a told memory heard from someone")
+        return self
 
     @classmethod
     def of(cls, memory: Memory, with_conversations: bool) -> "PackagedMemory":
@@ -518,12 +544,18 @@ class PackagedMemory(_Strict):
         package carrying them."""
         return cls(
             id=memory.id,
+            owner_character_id=memory.owner_character_id,
+            owner_character_name=memory.owner_character_name,
             source_character_id=memory.source_character_id,
             source_character_name=memory.source_character_name,
             conversation=memory.conversation_id if with_conversations else None,
             text=memory.text,
             created_at=_stored_time(memory.created_at),
             superseded_by=memory.superseded_by,
+            learned_via=memory.learned_via,
+            heard_from_character_id=memory.heard_from_character_id,
+            heard_from_character_name=memory.heard_from_character_name,
+            relay_depth=memory.relay_depth,
         )
 
     def carried(self, conversations: Mapping[PackageKey, str]) -> CarriedMemory:
@@ -537,6 +569,10 @@ class PackagedMemory(_Strict):
             superseded_by=self.superseded_by,
             conversation_id=None if self.conversation is None
             else conversations.get(self.conversation),
+            owner_character_id=self.owner_character_id,
+            learned_via=self.learned_via,
+            heard_from_character_id=self.heard_from_character_id,
+            relay_depth=self.relay_depth,
         )
 
 
@@ -1086,6 +1122,14 @@ def _read(zipped: zipfile.ZipFile) -> tuple[Manifest, PackageData, dict[str, byt
             raise BrokenPackage("the producer's city in a format before it")
         if manifest.format < LETTERS_SINCE and data.letters is not None:
             raise BrokenPackage("letters in a format before them")
+        if manifest.format < MEMORY_OWNERS_SINCE and any(
+            memory.owner_character_id is not None
+            or memory.learned_via != "told"
+            or memory.heard_from_character_id is not None
+            or memory.relay_depth != 0
+            for memory in data.memories or []
+        ):
+            raise BrokenPackage("memories with owners in a format before them")
         listed = set(manifest.categories)
         held = {c for c in CATEGORIES if c != "photos" and getattr(data, c) is not None}
         photos = data.photos()

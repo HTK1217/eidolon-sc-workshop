@@ -121,7 +121,7 @@ async def test_the_producer_profile_moves_to_another_deployment(
     entries, manifest, data = unzipped(package)
     assert [e.filename for e in entries] == ["manifest.json", "data.json"]
     assert entries[0].compress_type == zipfile.ZIP_STORED
-    assert manifest["format"] == 5
+    assert manifest["format"] == 6
     assert manifest["categories"] == ["profile"]
     assert manifest["counts"] == {"profile": 1}
     assert data == {"profile": {
@@ -220,9 +220,9 @@ async def test_a_package_from_a_newer_version_is_refused_whatever_its_entries(
     make_client: ClientFactory,
 ):
     client = make_client(FakeLLM())
-    newer = json.dumps({**MANIFEST, "format": 6, "categories": ["albums"]})
+    newer = json.dumps({**MANIFEST, "format": 7, "categories": ["albums"]})
     packages = {
-        "entries as now": package_of({**MANIFEST, "format": 6, "categories": ["albums"]}, {}),
+        "entries as now": package_of({**MANIFEST, "format": 7, "categories": ["albums"]}, {}),
         "no data.json, entries of its own": _zip(
             {"manifest.json": newer, "albums.json": "{}", "albums/1.json": "{}"}
         ),
@@ -307,9 +307,12 @@ async def test_memories_move_to_another_deployment_superseded_as_they_were(
     assert (tokyo["source_character_id"], tokyo["source_character_name"]) == ("mano", "櫻木真乃")
     assert all(m["conversation"] is None for m in data["memories"])
     assert set(osaka) == {
-        "id", "source_character_id", "source_character_name", "conversation", "text",
-        "created_at", "superseded_by",
+        "id", "owner_character_id", "owner_character_name", "source_character_id",
+        "source_character_name", "conversation", "text", "created_at", "superseded_by",
+        "learned_via", "heard_from_character_id", "heard_from_character_name", "relay_depth",
     }
+    assert (osaka["owner_character_id"], osaka["owner_character_name"]) == ("mano", "櫻木真乃")
+    assert (osaka["learned_via"], osaka["relay_depth"]) == ("told", 0)
     res = await import_package(there, package, "memories")
 
     assert res.status_code == 200, res.text
@@ -332,6 +335,49 @@ def packaged_memory(id: int, text: str, superseded_by: int | None = None, *,
         "conversation": None, "text": text, "created_at": f"2026-09-0{id}T08:00:00.000000+00:00",
         "superseded_by": superseded_by,
     }
+
+
+async def test_memories_move_with_who_remembers_them_and_how_they_learned(
+    make_client: ClientFactory, settings: Settings, tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """A relayed memory keeps its owner, its source and the one she heard it from."""
+    import eidolon.memory as memory_module
+
+    monkeypatch.setattr(memory_module, "RELAY_CHANCE", 1.0)
+    monkeypatch.setattr(memory_module, "SAME_UNIT_CHANCE", 0.0)
+    here = remembering(make_client, memorized(CAT))
+    await turn(here, await start_conversation(here, "mano"), "我家的猫叫小白哦")
+    exported = await memories(here)
+    assert len(exported) == 2 and {m["learned_via"] for m in exported} == {"told", "relay"}
+
+    package = await export(here, "memories")
+    _, _, data = unzipped(package)
+    relayed = next(m for m in data["memories"] if m["learned_via"] == "relay")
+    original = next(m for m in data["memories"] if m["learned_via"] == "told")
+    assert relayed["owner_character_id"] == next(
+        m["owner_character_id"] for m in exported if m["learned_via"] == "relay"
+    )
+    assert relayed["heard_from_character_id"] == "mano"
+    assert relayed["heard_from_character_name"] == "櫻木真乃"
+    assert relayed["source_character_id"] == "mano"
+    assert relayed["relay_depth"] == 1
+
+    there = other_deployment(make_client, settings, tmp_path)
+    res = await import_package(there, package, "memories")
+
+    assert res.status_code == 200, res.text
+    imported = await memories(there)
+    assert sorted(
+        (m["owner_character_id"], m["source_character_id"], m["learned_via"],
+         m["heard_from_character_id"], m["relay_depth"])
+        for m in imported
+    ) == sorted(
+        (m["owner_character_id"], m["source_character_id"], m["learned_via"],
+         m["heard_from_character_id"], m["relay_depth"])
+        for m in exported
+    )
+    assert original["owner_character_id"] == "mano"
 
 
 async def test_a_memory_already_here_is_not_added_again_and_stands_in_for_it(
