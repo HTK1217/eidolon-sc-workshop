@@ -674,17 +674,25 @@ class Memories:
                 db.execute(
                     "UPDATE memories SET superseded_by = NULL WHERE id = ?", (id,)
                 )
-            # Only what still holds: a memory deleted or superseded since it was shown
-            # is left as it is.
-            db.executemany(
-                "UPDATE memories SET superseded_by = ?"
-                " WHERE id = ? AND user_id = ? AND superseded_by IS NULL",
-                [
-                    (id, shown[n - 1].id, user_id)
-                    for n in memory.supersedes
-                    if 1 <= n <= len(shown) and shown[n - 1].id != id
-                ],
-            )
+            # Only what still holds and only her own: a memory deleted or superseded since
+            # it was shown is left as it is, and one another character remembers is never
+            # superseded here, whatever the background model says.
+            for n in memory.supersedes:
+                if not 1 <= n <= len(shown) or shown[n - 1].id == id:
+                    continue
+                superseded = shown[n - 1]
+                if superseded.owner_character_id != owner_character_id:
+                    log.warning(
+                        "ignoring a supersede across owners: %s remembers %s, not %s",
+                        superseded.owner_character_id, superseded.id, owner_character_id,
+                    )
+                    continue
+                db.execute(
+                    "UPDATE memories SET superseded_by = ?"
+                    " WHERE id = ? AND user_id = ? AND owner_character_id = ?"
+                    " AND superseded_by IS NULL",
+                    (id, superseded.id, user_id, owner_character_id),
+                )
         return added
 
     async def _vectors(
@@ -914,7 +922,8 @@ _INSTRUCTIONS = """\
 每条记忆是一句能单独看懂的中文陈述，以「制作人」开头，例如「制作人养了一只叫小白的猫」。
 提到「明天」「下周六」这样的相对时间时，换算成具体日期写下来。
 
-「已经记住的事」按编号列出了和这轮对话最相关的记忆，写之前先对照：
+「已经记住的事」按编号列出了和这轮对话最相关、你自己记得的记忆，写之前先对照：
+- 这些记忆都是你自己的（包括你听别人说的）。你只能更新或取代这些，别人的记忆不会列在这里，你也不能改动。
 - 和已经记住的一样的，不要再写。
 - 更新或修正了已经记住的事（例如搬了家、换了工作），写一条单独看也完整的新记忆，写清从什么变成了什么，\
 例如「制作人从大阪搬到了东京」，并在 supersedes 里写上被它取代的记忆的编号，可以写多个。

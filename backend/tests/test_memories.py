@@ -17,7 +17,7 @@ from eidolon.characters import Character, load_characters
 from eidolon import memory
 from eidolon.data_access import Database
 from eidolon.llm import ChatLLM
-from eidolon.memory import Memories, MemoryTurn, memory_query
+from eidolon.memory import Memories, MemoryTurn, NewMemory, memory_query
 from eidolon.store import Conversation, Message, Segment, Store, add_turn
 from tests.conftest import CharacterConfig
 from tests.fakes import FakeBackgroundLLM, FakeEmbedder, FakeReranker
@@ -517,6 +517,46 @@ async def test_one_memory_may_supersede_several(world: World, make_memories: Mem
     await tell(memories, world, await world.conversation("mano"), "狗去世了，我也搬到东京了")
 
     assert await listed(memories, world) == {both: None, CAT: None, OSAKA: both, DOG: both}
+
+
+async def test_the_background_model_is_shown_only_her_own_memories(
+    world: World, make_memories: MemoriesFactory
+):
+    """Not another character's, so her numbers can only name her own memories."""
+    background = FakeBackgroundLLM(memorized(DOG), memorized(CAT), memorized())
+    memories = make_memories(background_llm=background)
+    await tell(memories, world, await world.conversation("mano"), "我养了一只狗")
+    await tell(memories, world, await world.conversation("kogane"), "我家的猫叫小白")
+    await tell(memories, world, await world.conversation("mano"), "对了")
+    await memories.entries(world.producer)
+
+    kogane_prompt = "\n".join(m.content for m in background.prompts[1])
+    mano_prompt = "\n".join(m.content for m in background.prompts[2])
+    assert DOG not in known(kogane_prompt) and CAT not in known(kogane_prompt)
+    assert list(known(mano_prompt)) == [DOG] and CAT not in known(mano_prompt)
+    instructions = next(m.content for m in background.prompts[0] if m.role == "system")
+    assert "你只能更新或取代这些" in instructions and "不能改动" in instructions
+
+
+async def test_a_supersede_across_owners_is_ignored(
+    world: World, make_memories: MemoriesFactory
+):
+    """Whatever the background model says, Kogane's memory is not superseded by Mano's."""
+    memories = make_memories(memorized(DOG), memorized(CAT))
+    await tell(memories, world, await world.conversation("mano"), "我养了一只狗")
+    await tell(memories, world, await world.conversation("kogane"), "我家的猫叫小白")
+    await memories.entries(world.producer)
+    mano = await world.conversation("mano")
+    cat = next(m for m in await memories.entries(world.producer) if m.text == CAT)
+
+    added = await memories._db.write(
+        memories._add, mano, [NewMemory(TOKYO, (1,))], [cat], NOW
+    )
+
+    assert [m.text for m in added] == [TOKYO]
+    after = {m.text: m.superseded_by for m in await memories.entries(world.producer)}
+    assert after[CAT] is None and after[DOG] is None
+    assert cat.owner_character_id == "kogane"
 
 
 @pytest.mark.parametrize(
