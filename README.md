@@ -63,7 +63,7 @@ Eidolon-SC 的玩法 fork，基于上游 [Sallyn0225/eidolon-sc](https://github.
 
 | 工作模板 | 她的周排期 | 对话 |
 | --- | --- | --- |
-| <img src="docs/images/fork/usage/schedule-template.webp" width="280" alt="新建更新SNS模板"><br><sub>新建「更新SNS」，给斑鳩ルカ</sub> | <img src="docs/images/fork/usage/schedule-ruka.webp" width="280" alt="排进周四上午"><br><sub>排进周四上午；同一周还有 ∑Desire 的练习</sub> | <img src="docs/images/fork/usage/schedule-chat.webp" width="240" alt="对话里提到更新SNS"><br><sub>提到「明天要更新SNS」，她接得上</sub> |
+| <img src="docs/images/fork/usage/schedule-template.webp" width="280" alt="新建更新SNS模板"><br><sub>新建「更新SNS」，给斑鳩ルカ</sub> | <img src="docs/images/fork/usage/schedule-ruka.webp" width="280" alt="排进周四上午"><br><sub>排进周四上午；同一周还有 ∑Desire 的练习</sub> | <img src="docs/images/fork/usage/schedule-chat.webp" width="240" alt="对话里提到更新SNS"><br><sub>提到「明天要更新SNS」，她会自然搭话</sub> |
 
 ### 组合应用：∑Desire 的笔记、群设置与群聊
 
