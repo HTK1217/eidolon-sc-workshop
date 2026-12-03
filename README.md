@@ -57,7 +57,7 @@ Eidolon-SC 的玩法 fork，基于上游 [Sallyn0225/eidolon-sc](https://github.
 
 | 公告板 | 对话 |
 | --- | --- |
-| <img src="docs/images/fork/usage/bulletin-edit.webp" width="360" alt="公告板写棉花娃娃"><br><sub>写一条「棉花娃娃」</sub> | <img src="docs/images/fork/usage/bulletin-chat.webp" width="300" alt="对话里接住棉花娃娃"><br><sub>对话里她接住了这个设定，还聊到自己被做成玩偶的感觉</sub> |
+| <img src="docs/images/fork/usage/bulletin-edit.webp" width="360" alt="公告板写棉花娃娃"><br><sub>写一条「棉花娃娃」</sub> | <img src="docs/images/fork/usage/bulletin-chat.webp" width="300" alt="对话里接住棉花娃娃"><br><sub>对话里她意识到这是公告版上的消息，还聊到自己被做成玩偶的感觉</sub> |
 
 ### 自定义工作：排进日程，她就会记下
 
