@@ -9,7 +9,7 @@ Eidolon-SC 的玩法 fork，基于上游 [Sallyn0225/eidolon-sc](https://github.
 > [!NOTE]
 > 非官方粉丝作品，角色由 AI 扮演，与版权方无关。许可证是 **AGPL-3.0-or-later**。剧情数据、角色音色和立绘素材不随仓库分发。
 
-[四块新玩法](#四块新玩法) · [截图](#截图) · [部署](#部署) · [从旧库升级](#从旧库升级) · [上游与致谢](#上游与致谢)
+[四块新玩法](#四块新玩法) · [玩法示例](#玩法示例) · [部署](#部署) · [从旧库升级](#从旧库升级) · [上游与致谢](#上游与致谢)
 
 ---
 
@@ -49,7 +49,39 @@ Eidolon-SC 的玩法 fork，基于上游 [Sallyn0225/eidolon-sc](https://github.
 
 ---
 
-## 截图
+## 玩法示例
+
+以下截图来自实际使用：先写/排，再在对话里看她的反应。示例角色为緋田美琴与斑鳩ルカ。
+
+### 公告板：写下的事，她真的会接住
+
+| 公告板 | 对话 |
+| --- | --- |
+| <img src="docs/images/fork/usage/bulletin-edit.webp" width="360" alt="公告板写棉花娃娃"><br><sub>写一条「棉花娃娃」</sub> | <img src="docs/images/fork/usage/bulletin-chat.webp" width="300" alt="对话里接住棉花娃娃"><br><sub>对话里她接住了这个设定，还聊到自己被做成玩偶的感觉</sub> |
+
+### 自定义工作：排进日程，她接得上
+
+| 工作模板 | 她的周排期 | 对话 |
+| --- | --- | --- |
+| <img src="docs/images/fork/usage/schedule-template.webp" width="280" alt="新建更新SNS模板"><br><sub>新建「更新SNS」，给斑鳩ルカ</sub> | <img src="docs/images/fork/usage/schedule-ruka.webp" width="280" alt="排进周四上午"><br><sub>排进周四上午；同一周还有 ∑Desire 的练习</sub> | <img src="docs/images/fork/usage/schedule-chat.webp" width="240" alt="对话里提到更新SNS"><br><sub>提到「明天要更新SNS」，她接得上</sub> |
+
+### 组合应用：∑Desire 的笔记、群设置与群聊
+
+| 工作笔记本 | 群设置 | 群聊 |
+| --- | --- | --- |
+| <img src="docs/images/fork/usage/notebook-desire.webp" width="280" alt="∑Desire 的工作笔记"><br><sub>把组合设定写进笔记本</sub> | <img src="docs/images/fork/usage/group-settings.webp" width="280" alt="∑Desire 群设置"><br><sub>6 人工作群，自动对话打开</sub> | <img src="docs/images/fork/usage/group-chat.webp" width="280" alt="∑Desire 群聊"><br><sub>群里按各自性格接话</sub> |
+
+### 记忆：亲口与听说
+
+<p align="center">
+  <img src="docs/images/fork/usage/memory-list.webp" width="720" alt="记忆列表：亲口、已被取代、清空这一本">
+</p>
+<p align="center"><sub>每条标「亲口」或「听说自 X」；「清空这一本」只清当前角色那一本</sub></p>
+
+---
+
+<details>
+<summary>更多界面截图（设置页与排期）</summary>
 
 <p align="center">
   <img src="docs/images/fork/notebook.png" width="720" alt="工作笔记本：每位角色一本">
@@ -80,6 +112,8 @@ Eidolon-SC 的玩法 fork，基于上游 [Sallyn0225/eidolon-sc](https://github.
   <img src="docs/images/fork/workgroup.png" width="720" alt="工作群：回合制回复">
 </p>
 <p align="center"><sub>工作群：说一句，1–2 位成员各回一句后停下</sub></p>
+
+</details>
 
 ---
 
