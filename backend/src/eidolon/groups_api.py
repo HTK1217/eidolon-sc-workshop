@@ -156,6 +156,9 @@ def add_group_routes(app: FastAPI, backend: Backend) -> None:
                     "text": memory.text,
                     "created_at": memory.created_at,
                     "superseded": memory.superseded_by is not None,
+                    "session_id": memory.session_id,
+                    "session_title": memory.session_title,
+                    "session_created_at": memory.session_created_at,
                 }
                 for memory in await memories.entries(user_id, group_id)
             ]

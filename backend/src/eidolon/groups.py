@@ -742,7 +742,7 @@ class Groups:
             owner = self._characters.get(spoken[0]["speaker"])
             if owner is not None:
                 self._group_memories.write_down(
-                    user_id, chat.id, chat.name, owner,
+                    user_id, chat.id, chat.session_id, chat.name, owner,
                     [member.character for member in members],
                     lines[: -(len(spoken) + 1)], latest, spoken,
                 )

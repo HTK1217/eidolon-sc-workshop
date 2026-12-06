@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   memoriesOf,
+  memorySessions,
   previewText,
   topicLineCount,
   type WorkgroupMemory,
@@ -66,30 +67,64 @@ function memory(overrides: Partial<WorkgroupMemory>): WorkgroupMemory {
     text: "喜欢抹茶",
     created_at: "2026-12-02T10:00:00Z",
     superseded: false,
+    session_id: null,
+    session_title: null,
+    session_created_at: null,
     ...overrides,
   };
 }
 
-describe("群记忆按主人筛选", () => {
+describe("群记忆按主人和会话筛选", () => {
   const memories = [
-    memory({ id: 1, character_id: "mano", text: "记得的事一" }),
-    memory({ id: 2, character_id: "kogane", about: "kogane", text: "记得的事二" }),
-    memory({ id: 3, character_id: "mano", about: "mano", text: "记得的事三" }),
-    memory({ id: 4, character_id: "mano", text: "记得的事四", superseded: true }),
+    memory({
+      id: 1,
+      character_id: "mano",
+      text: "记得的事一",
+      session_id: "s2",
+      session_title: "第二段",
+      session_created_at: "2026-12-03T10:00:00Z",
+    }),
+    memory({
+      id: 2,
+      character_id: "kogane",
+      about: "kogane",
+      text: "记得的事二",
+      session_id: "s1",
+      session_title: "第一段",
+      session_created_at: "2026-12-02T10:00:00Z",
+    }),
+    memory({
+      id: 3,
+      character_id: "mano",
+      about: "mano",
+      text: "记得的事三",
+      session_id: "s2",
+      session_title: "第二段",
+      session_created_at: "2026-12-03T10:00:00Z",
+    }),
+    memory({ id: 4, character_id: "mano", text: "没有来源的旧记忆", superseded: true }),
   ];
 
   it("「全部」时原样返回，顺序不变", () => {
-    expect(memoriesOf(memories, null)).toEqual(memories);
+    expect(memoriesOf(memories, null, null)).toEqual(memories);
   });
 
-  it("按 character_id 过滤，不看 about；没有记忆时是空列表", () => {
-    expect(memoriesOf(memories, "mano").map((item) => item.id)).toEqual([1, 3, 4]);
-    expect(memoriesOf(memories, "kogane").map((item) => item.id)).toEqual([2]);
-    expect(memoriesOf(memories, "mano").map((item) => item.about)).toEqual([
+  it("主人和会话是 AND；旧记忆只在「全部对话」里出现", () => {
+    expect(memoriesOf(memories, "mano", null).map((item) => item.id)).toEqual([1, 3, 4]);
+    expect(memoriesOf(memories, "mano", "s2").map((item) => item.id)).toEqual([1, 3]);
+    expect(memoriesOf(memories, "mano", "s2").map((item) => item.about)).toEqual([
       "producer",
       "mano",
-      "producer",
     ]);
-    expect(memoriesOf(memories, "hiori")).toEqual([]);
+    expect(memoriesOf(memories, null, "s1").map((item) => item.id)).toEqual([2]);
+    expect(memoriesOf(memories, "mano", "s1")).toEqual([]);
+    expect(memoriesOf(memories, null, "旧会话")).toEqual([]);
+  });
+
+  it("会话选项只列有记忆的会话，按会话时间倒序、去重", () => {
+    expect(memorySessions(memories)).toEqual([
+      { id: "s2", title: "第二段", created_at: "2026-12-03T10:00:00Z" },
+      { id: "s1", title: "第一段", created_at: "2026-12-02T10:00:00Z" },
+    ]);
   });
 });

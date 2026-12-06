@@ -84,6 +84,11 @@ export const zh = {
     /** 群记忆弹窗里成员条的读屏名；第一项是「全部」。 */
     memoryFilterLabel: "按成员筛选群记忆",
     memoryAll: "全部",
+    memorySessionFilter: "对话主题",
+    memoryAllSessions: "全部对话",
+    memorySource: (title: string) => `来自「${title}」`,
+    memoryFilteredEmpty: "这个筛选下没有记忆",
+    memorySessionFallback: (day: string) => `${day} 的对话`,
     memoryEmptyFor: (name: string) => `${name}还没有记住什么`,
     memoryLoading: "正在读取群记忆",
     memoryLoadFailed: "群记忆没能读取",

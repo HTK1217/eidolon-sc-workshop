@@ -38,6 +38,7 @@ CREATE TABLE IF NOT EXISTS group_memories (
     about TEXT NOT NULL DEFAULT 'producer',
     text TEXT NOT NULL,
     created_at TEXT NOT NULL,
+    session_id TEXT,
     superseded_by INTEGER,
     UNIQUE (group_id, character_id, text)
 );
@@ -57,6 +58,12 @@ class Memory:
     text: str
     created_at: str
     superseded_by: int | None = None
+    session_id: str | None = None
+    """The conversation the user's line was said in; None for memories written before this
+    column existed (they have no source to show)."""
+    session_created_at: str | None = None
+    session_title: str | None = None
+    """The session's first user line, its automatic title until a custom one exists."""
 
     @property
     def holding(self) -> bool:
@@ -130,6 +137,7 @@ class GroupMemories:
         self,
         user_id: str,
         group_id: str,
+        session_id: str,
         group_name: str,
         owner: Character,
         members: list[Character],
@@ -137,9 +145,15 @@ class GroupMemories:
         text: str,
         replies: list[dict],
     ) -> None:
-        """Start writing down what the user told `owner` in the group, in the background."""
+        """Start writing down what the user told `owner` in the group, in the background.
+
+        `session_id` is the conversation the user's line was said in, captured before the
+        background extraction starts: the user may open a new conversation meanwhile, and the
+        memory still belongs to the one it came from."""
         task = asyncio.create_task(
-            self._write(user_id, group_id, group_name, owner, members, history, text, replies),
+            self._write(
+                user_id, group_id, session_id, group_name, owner, members, history, text, replies
+            ),
             context=detached(),
         )
         pending = self._pending.setdefault(group_id, set())
@@ -172,6 +186,7 @@ class GroupMemories:
         self,
         user_id: str,
         group_id: str,
+        session_id: str,
         group_name: str,
         owner: Character,
         members: list[Character],
@@ -198,7 +213,14 @@ class GroupMemories:
                 log.warning("background model wrote no group memories JSON in %s", group_id)
                 return
             await self._db.write(
-                self._add, user_id, group_id, owner.id, written, shown, self._clock().isoformat()
+                self._add,
+                user_id,
+                group_id,
+                session_id,
+                owner.id,
+                written,
+                shown,
+                self._clock().isoformat(),
             )
         except Exception:
             log.warning("writing a group's memories failed in %s", group_id, exc_info=True)
@@ -206,8 +228,12 @@ class GroupMemories:
     def _entries(self, db: sqlite3.Connection, user_id: str, group_id: str) -> list[Memory]:
         rows = db.execute(
             "SELECT m.id, m.group_id, m.character_id, m.about, m.text, m.created_at,"
-            " m.superseded_by"
+            " m.superseded_by, m.session_id, s.created_at,"
+            " (SELECT gm.text FROM group_messages gm"
+            "  WHERE gm.session_id = m.session_id AND gm.speaker = 'user'"
+            "  ORDER BY gm.id LIMIT 1)"
             " FROM group_memories m JOIN group_chats g ON g.id = m.group_id"
+            " LEFT JOIN group_sessions s ON s.id = m.session_id"
             " WHERE m.group_id = ? AND g.user_id = ? ORDER BY m.id DESC",
             (group_id, user_id),
         ).fetchall()
@@ -249,6 +275,7 @@ class GroupMemories:
         db: sqlite3.Connection,
         user_id: str,
         group_id: str,
+        session_id: str,
         owner_id: str,
         written: list[Written],
         shown: list[Memory],
@@ -265,14 +292,28 @@ class GroupMemories:
             if kept is None:
                 cursor = db.execute(
                     "INSERT INTO group_memories"
-                    " (group_id, user_id, character_id, about, text, created_at)"
-                    " VALUES (?, ?, ?, ?, ?, ?)",
-                    (group_id, user_id, owner, memory.about, memory.text, created_at),
+                    " (group_id, user_id, character_id, about, text, created_at, session_id)"
+                    " VALUES (?, ?, ?, ?, ?, ?, ?)",
+                    (
+                        group_id,
+                        user_id,
+                        owner,
+                        memory.about,
+                        memory.text,
+                        created_at,
+                        session_id,
+                    ),
                 )
                 assert cursor.lastrowid is not None
                 id = cursor.lastrowid
                 added.append(self._memory(
-                    id, group_id, owner, memory.about, memory.text, created_at
+                    id,
+                    group_id,
+                    owner,
+                    memory.about,
+                    memory.text,
+                    created_at,
+                    session_id=session_id,
                 ))
             else:
                 id, superseded = kept
@@ -366,12 +407,13 @@ class GroupMemories:
 
     def _memory(
         self, id: int, group_id: str, character_id: str, about: str, text: str,
-        created_at: str, superseded_by: int | None = None,
+        created_at: str, superseded_by: int | None = None, session_id: str | None = None,
+        session_created_at: str | None = None, session_title: str | None = None,
     ) -> Memory:
         character = self._characters.get(character_id)
         return Memory(
             id, group_id, character_id, character.name if character else None, about, text,
-            created_at, superseded_by,
+            created_at, superseded_by, session_id, session_created_at, session_title,
         )
 
 
@@ -473,3 +515,5 @@ def _open(db: sqlite3.Connection) -> None:
     columns = {row[1] for row in db.execute("PRAGMA table_info(group_memories)")}
     if "about" not in columns:
         db.execute("ALTER TABLE group_memories ADD COLUMN about TEXT NOT NULL DEFAULT 'producer'")
+    if "session_id" not in columns:
+        db.execute("ALTER TABLE group_memories ADD COLUMN session_id TEXT")

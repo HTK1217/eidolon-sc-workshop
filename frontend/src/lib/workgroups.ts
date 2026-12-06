@@ -87,6 +87,11 @@ export type WorkgroupMemory = {
   text: string;
   created_at: string;
   superseded: boolean;
+  /** The conversation the user's line was said in; null on memories written before it was kept. */
+  session_id: string | null;
+  /** The conversation's first user line, until it has a custom title of its own. */
+  session_title: string | null;
+  session_created_at: string | null;
 };
 
 /** What one may change about a group; only what is given is changed. */
@@ -241,14 +246,50 @@ export function previewText(message: WorkgroupMessage | null): string {
 }
 
 /**
- * What the memory dialog lists: every memory for「全部」(`characterId === null`), or only the ones
- * whose owner is `characterId`. The owner is the name at the line's bottom left — not `about`; the
- * order stays as the API gave it (newest first).
+ * What the memory dialog lists: every memory for「全部」(`characterId` and `sessionId` null), or
+ * only the ones matching both filters (AND). The owner is the name at the line's bottom left —
+ * not `about`; the session is where the user's line was said. The order stays as the API gave it
+ * (newest first). Memories without a session only show with「全部对话」.
  */
 export function memoriesOf(
   memories: WorkgroupMemory[],
   characterId: string | null,
+  sessionId: string | null,
 ): WorkgroupMemory[] {
-  if (characterId === null) return memories;
-  return memories.filter((memory) => memory.character_id === characterId);
+  if (characterId === null && sessionId === null) return memories;
+  return memories.filter(
+    (memory) =>
+      (characterId === null || memory.character_id === characterId) &&
+      (sessionId === null || memory.session_id === sessionId),
+  );
+}
+
+/** One conversation the memory dialog can filter by: the sessions that have memories. */
+export type WorkgroupMemorySession = {
+  id: string;
+  title: string | null;
+  created_at: string | null;
+};
+
+/** The conversations that appear in these memories, newest first, one entry per session. */
+export function memorySessions(
+  memories: readonly WorkgroupMemory[],
+): WorkgroupMemorySession[] {
+  const found = new Map<string, WorkgroupMemorySession>();
+  for (const memory of memories) {
+    if (memory.session_id === null || found.has(memory.session_id)) continue;
+    found.set(memory.session_id, {
+      id: memory.session_id,
+      title: memory.session_title,
+      created_at: memory.session_created_at,
+    });
+  }
+  return [...found.values()].sort((a, b) => {
+    const at = a.created_at === null ? Number.NaN : Date.parse(a.created_at);
+    const bt = b.created_at === null ? Number.NaN : Date.parse(b.created_at);
+    if (Number.isNaN(at) && Number.isNaN(bt)) return a.id.localeCompare(b.id);
+    if (Number.isNaN(at)) return 1;
+    if (Number.isNaN(bt)) return -1;
+    return bt - at;
+  });
 }

@@ -51,6 +51,45 @@ async def test_a_members_own_fact_is_kept_and_shared(
     assert found[0]["text"] == "偶像3周六要参加练习"
 
 
+async def test_a_memory_belongs_to_the_conversation_it_was_said_in(
+    make_client: ClientFactory, characters: CharacterConfig
+) -> None:
+    characters.add("idol3", "偶像3", "# 人设\n你是偶像3。", color="#88ccff")
+    gate = asyncio.Event()
+    background = FakeBackgroundLLM(
+        '{"memories": [{"text": "制作人养了一只叫小白的猫", "supersedes": []}]}',
+        gate=gate,
+    )
+    llm = FakeLLM(["<ja>ほわっ。</ja><zh>ほわ。</zh>"])
+    clients = FakeServiceClients(llm)
+    clients.judge.retrieval = {"mano": 0.9, "kogane": 0.1, "idol3": 0.1}
+    client = make_client(
+        llm, retrieval_judge=FakeJudge(), clients=clients, background_llm=background
+    )
+    group = (
+        await client.post(
+            "/api/groups",
+            json={"name": "来源群", "character_ids": ["mano", "kogane", "idol3"]},
+        )
+    ).json()
+    first_session = group["session_id"]
+
+    await client.post(f"/api/groups/{group['id']}/messages", json={"text": "我养了一只叫小白的猫"})
+    # 她的回复和记忆提取还在后台：这时用户已经开了新对话。提取必须用入队时捕获的会话。
+    second = (
+        await client.post(f"/api/groups/{group['id']}/conversations")
+    ).json()
+    assert second["session_id"] != first_session
+
+    gate.set()
+    await wait_done(client, group["id"])
+    found = await memories(client, group["id"])
+    assert len(found) == 1
+    assert found[0]["session_id"] == first_session, "记忆仍属于说这句话时的会话"
+    assert found[0]["session_title"] == "我养了一只叫小白的猫"
+    assert found[0]["session_created_at"] is not None
+
+
 async def test_group_memories_are_shared_but_superseded_only_by_their_owner(
     make_client: ClientFactory, characters: CharacterConfig
 ) -> None:

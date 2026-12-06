@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 
 import { MarkedAvatar } from "@/components/app/MarkedAvatar";
 import {
@@ -23,23 +23,40 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Spinner } from "@/components/ui/spinner";
 import { copy } from "@/i18n";
 import type { Character } from "@/lib/api";
 import { shortName } from "@/lib/schedule";
-import { formatTimestamp } from "@/lib/timestamp";
+import { formatTimestamp, toDate } from "@/lib/timestamp";
 import { cn } from "@/lib/utils";
 import {
   clearWorkgroupMemories,
   deleteWorkgroupMemory,
   listWorkgroupMemories,
   memoriesOf,
+  memorySessions,
   type WorkgroupMemory,
+  type WorkgroupMemorySession,
   type WorkgroupMember,
 } from "@/lib/workgroups";
 import { TrashIcon } from "@/theme/icons";
 
 const t = copy.workgroups;
+
+/** The date a session falls back to when it has no first line to use as its title. */
+function sessionDay(createdAt: string | null): string {
+  const at = createdAt === null ? null : toDate(createdAt);
+  if (!at) return "";
+  return new Intl.DateTimeFormat("zh-CN", { month: "long", day: "numeric" }).format(at);
+}
+
+function sessionLabel(session: WorkgroupMemorySession): string {
+  const title = session.title?.trim();
+  if (title) return title;
+  const day = sessionDay(session.created_at);
+  return day ? t.memorySessionFallback(day) : t.history;
+}
 
 /**
  * 弹窗顶部的成员条：「全部」加群里的当前成员，视觉照 CharacterTabs。
@@ -124,6 +141,8 @@ export function WorkgroupMemoryDialog({
   const [clearing, setClearing] = useState(false);
   /** `null` is「全部」; closing and reopening keeps who was chosen, changing group resets it. */
   const [selected, setSelected] = useState<string | null>(null);
+  /** `null` is「全部对话」; the session filter is ANDed with the member one. */
+  const [sessionId, setSessionId] = useState<string | null>(null);
 
   function load() {
     listWorkgroupMemories(groupId).then(
@@ -137,6 +156,7 @@ export function WorkgroupMemoryDialog({
 
   useEffect(() => {
     setSelected(null);
+    setSessionId(null);
   }, [groupId]);
 
   // A member removed from the group leaves no tab: fall back to「全部」instead of filtering
@@ -189,12 +209,36 @@ export function WorkgroupMemoryDialog({
   const chosenName = chosenMember
     ? (characters.get(chosenMember.id)?.name ?? chosenMember.name)
     : null;
-  const shown = memories === null ? [] : memoriesOf(memories, chosenId);
+  const shown = memories === null ? [] : memoriesOf(memories, chosenId, sessionId);
+  const sessionOptions = useMemo(() => memorySessions(memories ?? []), [memories]);
+  const sessionItems = useMemo(
+    () => [
+      { value: "all", label: t.memoryAllSessions },
+      ...sessionOptions.map((session) => ({
+        value: session.id,
+        label: sessionLabel(session),
+      })),
+    ],
+    [sessionOptions],
+  );
+  useEffect(() => {
+    if (memories === null) return;
+    if (sessionId !== null && !sessionOptions.some((session) => session.id === sessionId)) {
+      setSessionId(null);
+    }
+  }, [memories, sessionId, sessionOptions]);
+
+  const emptyTitle =
+    sessionId !== null
+      ? t.memoryFilteredEmpty
+      : chosenId === null
+        ? t.memoryEmpty
+        : t.memoryEmptyFor(chosenName ?? "");
 
   return (
     <>
       <Dialog open={open} onOpenChange={onOpenChange}>
-        <DialogContent className="max-h-[85dvh] overflow-hidden sm:max-w-lg">
+        <DialogContent className="flex max-h-[85dvh] flex-col overflow-hidden sm:max-w-lg">
           <DialogHeader>
             <DialogTitle>{t.memoryTitle}</DialogTitle>
             <DialogDescription>{t.memoryDescription}</DialogDescription>
@@ -206,6 +250,35 @@ export function WorkgroupMemoryDialog({
             selected={chosenId}
             onSelect={setSelected}
           />
+
+          <div className="flex items-center gap-2">
+            <span className="shrink-0 text-meta text-muted-foreground">
+              {t.memorySessionFilter}
+            </span>
+            <Select
+              items={sessionItems}
+              value={memories === null ? "all" : (sessionId ?? "all")}
+              onValueChange={(next) => {
+                if (!next) return;
+                setSessionId(next === "all" ? null : String(next));
+              }}
+            >
+              <SelectTrigger
+                size="sm"
+                className="min-w-0 flex-1"
+                aria-label={t.memorySessionFilter}
+              >
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {sessionItems.map((item) => (
+                  <SelectItem key={item.value} value={item.value} title={item.label}>
+                    {item.label}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
 
           {failed && (
             <p role="alert" className="text-meta text-destructive">
@@ -220,14 +293,12 @@ export function WorkgroupMemoryDialog({
           ) : shown.length === 0 ? (
             <Empty>
               <EmptyHeader>
-                <EmptyTitle>
-                  {chosenId === null ? t.memoryEmpty : t.memoryEmptyFor(chosenName ?? "")}
-                </EmptyTitle>
+                <EmptyTitle>{emptyTitle}</EmptyTitle>
                 <EmptyDescription>{t.memoryDescription}</EmptyDescription>
               </EmptyHeader>
             </Empty>
           ) : (
-            <div className="max-h-[55dvh] overflow-y-auto">
+            <div className="min-h-0 flex-1 overflow-y-auto">
               <ul className="flex flex-col divide-y">
                 {shown.map((memory) => (
                   <li key={memory.id} className="flex items-start gap-2 py-3">
@@ -258,6 +329,11 @@ export function WorkgroupMemoryDialog({
                           </span>
                         )}
                       </p>
+                      {memory.session_id !== null && memory.session_title && (
+                        <p className="mt-0.5 truncate text-meta text-muted-foreground">
+                          {t.memorySource(memory.session_title)}
+                        </p>
+                      )}
                     </div>
                     <Button
                       variant="ghost"
