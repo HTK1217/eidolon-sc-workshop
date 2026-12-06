@@ -210,11 +210,13 @@ export function WorkgroupChat({
             <BackIcon aria-hidden />
           </Button>
         )}
-        {group ? (
-          <WorkgroupIcon group={group} characters={byId} />
-        ) : (
-          <WorkgroupIcon group={{ icon_url: null, members: [] }} characters={byId} />
-        )}
+        <div className="max-sm:hidden">
+          {group ? (
+            <WorkgroupIcon group={group} characters={byId} />
+          ) : (
+            <WorkgroupIcon group={{ icon_url: null, members: [] }} characters={byId} />
+          )}
+        </div>
         <div className="min-w-0 flex-1">
           <h1 className="truncate text-header-name">{group?.name ?? t.title}</h1>
           <p className="truncate text-meta text-muted-foreground">
@@ -231,6 +233,15 @@ export function WorkgroupChat({
             size="sm"
           />
         </label>
+        <Button
+          variant="ghost"
+          size="icon-lg"
+          aria-label={t.memory}
+          onClick={() => setMemoryOpen(true)}
+          disabled={!group}
+        >
+          <MemoriesIcon aria-hidden />
+        </Button>
         <Button
           variant="ghost"
           size="icon-lg"
@@ -259,10 +270,6 @@ export function WorkgroupChat({
             <DropdownMenuItem onClick={() => setHistoryOpen(true)}>
               <PastConversationsIcon aria-hidden />
               {t.history}
-            </DropdownMenuItem>
-            <DropdownMenuItem onClick={() => setMemoryOpen(true)}>
-              <MemoriesIcon aria-hidden />
-              {t.memory}
             </DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>
@@ -352,6 +359,8 @@ export function WorkgroupChat({
           />
           <WorkgroupMemoryDialog
             groupId={groupId}
+            members={group.members}
+            characters={byId}
             open={memoryOpen}
             onOpenChange={setMemoryOpen}
           />

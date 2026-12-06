@@ -729,6 +729,11 @@ class Store:
         named once."""
         await self._db.write(_name_conversation, conversation_id, title)
 
+    async def set_title(self, conversation_id: str, title: str | None) -> None:
+        """Override the conversation's title (GLOSSARY.md「对话标题」), or clear it; the route
+        checks whose conversation it is and how long the title may be."""
+        await self._db.write(_set_title, conversation_id, title)
+
     async def delete_conversation(self, conversation: Conversation) -> None:
         """Delete a past conversation (GLOSSARY.md「历史对话」) and its record, for good, all
         at once; the memories written in it are kept, no longer saying where. Her current one
@@ -1273,6 +1278,10 @@ def _name_conversation(db: sqlite3.Connection, conversation_id: str, title: str)
         "UPDATE conversations SET title = ? WHERE id = ? AND title IS NULL",
         (title, conversation_id),
     )
+
+
+def _set_title(db: sqlite3.Connection, conversation_id: str, title: str | None) -> None:
+    db.execute("UPDATE conversations SET title = ? WHERE id = ?", (title, conversation_id))
 
 
 def _delete_conversation(db: sqlite3.Connection, conversation: Conversation) -> None:

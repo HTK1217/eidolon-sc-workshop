@@ -32,6 +32,12 @@ class SayInput(BaseModel):
     text: str
 
 
+class ConversationTitle(BaseModel):
+    """The title the user gives one conversation; null/empty restores the first-line title."""
+
+    title: str | None
+
+
 class IconInput(BaseModel):
     """The group's icon as the browser reads it, a `data:image/…;base64,…` URL."""
 
@@ -141,6 +147,21 @@ def add_group_routes(app: FastAPI, backend: Backend) -> None:
             raise HTTPException(404, "这段对话不存在")
         return found
 
+    @app.patch("/api/groups/{group_id}/conversations/{session_id}")
+    async def rename_conversation(
+        group_id: str, session_id: str, body: ConversationTitle, user_id: UserId
+    ) -> dict:
+        """Name or clear one conversation of the group; null/empty restores its first line."""
+        try:
+            found, title = await groups.set_conversation_title(
+                user_id, group_id, session_id, body.title
+            )
+        except GroupError as e:
+            raise HTTPException(400, str(e)) from None
+        if not found:
+            raise HTTPException(404, "这段对话不存在")
+        return {"id": session_id, "title": title}
+
     @app.get("/api/groups/{group_id}/memories")
     async def list_memories(group_id: str, user_id: UserId) -> dict:
         """The group's own memories, newest first, with the member who heard each."""
@@ -156,6 +177,9 @@ def add_group_routes(app: FastAPI, backend: Backend) -> None:
                     "text": memory.text,
                     "created_at": memory.created_at,
                     "superseded": memory.superseded_by is not None,
+                    "session_id": memory.session_id,
+                    "session_title": memory.session_title,
+                    "session_created_at": memory.session_created_at,
                 }
                 for memory in await memories.entries(user_id, group_id)
             ]

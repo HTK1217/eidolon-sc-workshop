@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 
+import { FailureNotice } from "@/components/app/FailureNotice";
 import { useDirectory } from "@/components/conversations/ConversationDirectory";
 import { Button } from "@/components/ui/button";
 import {
@@ -13,16 +14,21 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty";
+import { Input } from "@/components/ui/input";
 import { Spinner } from "@/components/ui/spinner";
 import { copy } from "@/i18n";
+import { trimmedTitle, titleTooLong } from "@/lib/conversationTitle";
+import { toFailure, type Failure } from "@/lib/failure";
 import { formatTimestamp } from "@/lib/timestamp";
+import { cn } from "@/lib/utils";
 import {
   getWorkgroupConversation,
   listWorkgroupConversations,
+  renameWorkgroupConversation,
   type WorkgroupConversation,
   type WorkgroupPastConversation,
 } from "@/lib/workgroups";
-import { BackIcon } from "@/theme/icons";
+import { BackIcon, EditIcon } from "@/theme/icons";
 
 import { WorkgroupMessages } from "./WorkgroupMessages";
 
@@ -43,6 +49,10 @@ export function WorkgroupHistoryDialog({
   const [picked, setPicked] = useState<WorkgroupPastConversation | null>(null);
   const [loadingPast, setLoadingPast] = useState(false);
   const [failed, setFailed] = useState(false);
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [titleDraft, setTitleDraft] = useState("");
+  const [savingTitle, setSavingTitle] = useState<string | null>(null);
+  const [titleFailure, setTitleFailure] = useState<Failure | null>(null);
   const byId = useMemo(
     () => new Map((characters ?? []).map((character) => [character.id, character])),
     [characters],
@@ -53,8 +63,54 @@ export function WorkgroupHistoryDialog({
     setPicked(null);
     setFailed(false);
     setSessions(null);
+    setEditingId(null);
+    setTitleFailure(null);
     listWorkgroupConversations(groupId).then(setSessions, () => setFailed(true));
   }, [groupId, open]);
+
+  /** The title shown when the user has not given one: the conversation's first line. */
+  const autoTitle = (session: WorkgroupConversation) =>
+    session.first_user_text || t.historyTitle;
+
+  const shownTitle = (session: WorkgroupConversation) =>
+    session.title ?? autoTitle(session);
+
+  function startEditing(session: WorkgroupConversation) {
+    setEditingId(session.id);
+    setTitleDraft(session.title ?? "");
+    setTitleFailure(null);
+  }
+
+  function cancelEditing() {
+    setEditingId(null);
+    setTitleFailure(null);
+  }
+
+  async function saveTitle(session: WorkgroupConversation) {
+    if (savingTitle !== null) return;
+    if (titleTooLong(titleDraft)) {
+      setTitleFailure({ message: t.historyTitleTooLong, signedOut: false });
+      return;
+    }
+    setSavingTitle(session.id);
+    setTitleFailure(null);
+    try {
+      const next = trimmedTitle(titleDraft);
+      const updated = await renameWorkgroupConversation(groupId, session.id, next);
+      setSessions((listed) =>
+        listed === null
+          ? listed
+          : listed.map((entry) =>
+              entry.id === session.id ? { ...entry, title: updated.title } : entry,
+            ),
+      );
+      setEditingId(null);
+    } catch (e) {
+      setTitleFailure(toFailure(e));
+    } finally {
+      setSavingTitle(null);
+    }
+  }
 
   async function openPast(session: WorkgroupConversation) {
     if (session.current) return;
@@ -117,35 +173,99 @@ export function WorkgroupHistoryDialog({
           <div className="max-h-[55dvh] overflow-y-auto">
             <ul className="flex flex-col">
               {sessions.map((session) => (
-                <li key={session.id}>
-                  <button
-                    type="button"
-                    onClick={() => void openPast(session)}
-                    disabled={session.current || loadingPast}
-                    className="flex w-full flex-col gap-1 border-b px-1 py-3 text-left outline-none last:border-b-0 hover:bg-muted/60 focus-visible:ring-3 focus-visible:ring-ring/50 disabled:hover:bg-transparent"
-                  >
-                    <span className="flex w-full items-baseline gap-2">
-                      <span className="min-w-0 flex-1 truncate text-row-name">
-                        {session.first_user_text || t.historyTitle}
-                      </span>
-                      <span className="shrink-0 text-meta text-muted-foreground tabular-nums">
-                        {formatTimestamp(session.created_at, {
-                          format: "auto",
-                          now: new Date(),
-                        })}
-                      </span>
-                    </span>
-                    <span className="flex w-full items-baseline gap-2 text-preview text-muted-foreground">
-                      <span className="min-w-0 flex-1 truncate">
-                        {session.last_message
-                          ? `${session.last_message.zh || session.last_message.text}`
-                          : ""}
-                      </span>
-                      <span className="shrink-0 text-meta tabular-nums">
-                        {session.current ? t.historyCurrent : t.historyMessages(session.message_count)}
-                      </span>
-                    </span>
-                  </button>
+                <li key={session.id} className="border-b last:border-b-0">
+                  {editingId === session.id ? (
+                    <div className="rounded-lg bg-muted/30 px-1 py-3">
+                      <div className="flex items-center gap-2">
+                        <Input
+                          value={titleDraft}
+                          onChange={(event) => setTitleDraft(event.target.value)}
+                          onKeyDown={(event) => {
+                            if (event.key === "Enter") {
+                              event.preventDefault();
+                              void saveTitle(session);
+                            } else if (event.key === "Escape") {
+                              event.preventDefault();
+                              event.stopPropagation();
+                              cancelEditing();
+                            }
+                          }}
+                          placeholder={autoTitle(session)}
+                          aria-label={t.historyRename}
+                          autoComplete="off"
+                          autoFocus
+                          disabled={savingTitle === session.id}
+                          className="min-w-0 flex-1"
+                        />
+                        <Button
+                          size="sm"
+                          onClick={() => void saveTitle(session)}
+                          disabled={savingTitle === session.id}
+                        >
+                          {savingTitle === session.id ? t.historySaving : t.historySave}
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          onClick={cancelEditing}
+                          disabled={savingTitle === session.id}
+                        >
+                          {copy.common.cancel}
+                        </Button>
+                      </div>
+                      <p className="mt-1 text-meta text-muted-foreground">{t.historyRenameHint}</p>
+                      {titleFailure && (
+                        <div className="mt-2">
+                          <FailureNotice failure={titleFailure} />
+                        </div>
+                      )}
+                    </div>
+                  ) : (
+                    <div
+                      className={cn(
+                        "flex items-center gap-1 rounded-lg pr-1",
+                        !session.current && "hover:bg-muted/60",
+                      )}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => void openPast(session)}
+                        disabled={session.current || loadingPast}
+                        className="flex min-w-0 flex-1 flex-col gap-1 px-1 py-3 text-left outline-none focus-visible:ring-3 focus-visible:ring-ring/50 disabled:hover:bg-transparent"
+                      >
+                        <span className="flex w-full items-baseline gap-2">
+                          <span className="min-w-0 flex-1 truncate text-row-name">
+                            {shownTitle(session)}
+                          </span>
+                          <span className="shrink-0 text-meta text-muted-foreground tabular-nums">
+                            {formatTimestamp(session.created_at, {
+                              format: "auto",
+                              now: new Date(),
+                            })}
+                          </span>
+                        </span>
+                        <span className="flex w-full items-baseline gap-2 text-preview text-muted-foreground">
+                          <span className="min-w-0 flex-1 truncate">
+                            {session.last_message
+                              ? `${session.last_message.zh || session.last_message.text}`
+                              : ""}
+                          </span>
+                          <span className="shrink-0 text-meta tabular-nums">
+                            {session.current ? t.historyCurrent : t.historyMessages(session.message_count)}
+                          </span>
+                        </span>
+                      </button>
+                      <Button
+                        variant="ghost"
+                        size="icon-sm"
+                        aria-label={t.historyRenameLabel(shownTitle(session))}
+                        disabled={loadingPast}
+                        onClick={() => startEditing(session)}
+                      >
+                        <EditIcon aria-hidden />
+                      </Button>
+                    </div>
+                  )}
                 </li>
               ))}
             </ul>
