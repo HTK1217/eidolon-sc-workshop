@@ -98,6 +98,40 @@ async def test_a_memory_belongs_to_the_conversation_it_was_said_in(
     assert found[0]["session_title"] == "小白的事", "来源跟着会话的自定义标题走"
 
 
+async def test_the_group_intro_is_background_for_extraction(
+    make_client: ClientFactory,
+) -> None:
+    intro = "这是关于 2 月 3 日录音工作的群。ルカ和日花之间有点别扭。"
+    background = FakeBackgroundLLM(
+        '{"memories": [{"text": "制作人喜欢抹茶", "supersedes": []}]}'
+    )
+    llm = FakeLLM(*[["<ja>ほわっ。</ja><zh>ほわ。</zh>"]] * 2)
+    clients = FakeServiceClients(llm)
+    clients.judge.retrieval = {"mano": 0.9, "kogane": 0.1}
+    client = make_client(
+        llm, retrieval_judge=FakeJudge(), clients=clients, background_llm=background
+    )
+    group = (
+        await client.post(
+            "/api/groups",
+            json={"name": "介绍群", "character_ids": ["mano", "kogane"]},
+        )
+    ).json()
+    described = await client.patch(
+        f"/api/groups/{group['id']}", json={"intro": intro}
+    )
+    assert described.status_code == 200, described.text
+
+    await client.post(f"/api/groups/{group['id']}/messages", json={"text": "我最近喜欢抹茶"})
+    await wait_done(client, group["id"])
+    found = await memories(client, group["id"])
+    assert [memory["text"] for memory in found] == ["制作人喜欢抹茶"]
+    prompt = "\n".join(message.content for message in background.prompts[0])
+    assert "# 这个群" in prompt
+    assert intro in prompt
+    assert "不要从它里面提取记忆" in prompt
+
+
 async def test_group_memories_are_shared_but_superseded_only_by_their_owner(
     make_client: ClientFactory, characters: CharacterConfig
 ) -> None:

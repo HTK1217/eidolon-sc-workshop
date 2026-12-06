@@ -139,6 +139,7 @@ class GroupMemories:
         group_id: str,
         session_id: str,
         group_name: str,
+        intro: str,
         owner: Character,
         members: list[Character],
         history: list[dict],
@@ -152,7 +153,16 @@ class GroupMemories:
         memory still belongs to the one it came from."""
         task = asyncio.create_task(
             self._write(
-                user_id, group_id, session_id, group_name, owner, members, history, text, replies
+                user_id,
+                group_id,
+                session_id,
+                group_name,
+                intro,
+                owner,
+                members,
+                history,
+                text,
+                replies,
             ),
             context=detached(),
         )
@@ -188,6 +198,7 @@ class GroupMemories:
         group_id: str,
         session_id: str,
         group_name: str,
+        intro: str,
         owner: Character,
         members: list[Character],
         history: list[dict],
@@ -197,7 +208,7 @@ class GroupMemories:
         try:
             shown = await self._db.read(self._holding, group_id, SHOWN_MEMORIES)
             prompt = _extraction_prompt(
-                group_name, owner, members, history, text, replies, shown,
+                group_name, intro, owner, members, history, text, replies, shown,
                 self._clock().astimezone(UTC),
             )
             lease = self._config.lease()
@@ -480,6 +491,7 @@ def _parse_written(answer: str, members: list[Character]) -> list[Written] | Non
 
 def _extraction_prompt(
     group_name: str,
+    intro: str,
     owner: Character,
     members: list[Character],
     history: list[dict],
@@ -488,7 +500,15 @@ def _extraction_prompt(
     shown: list[Memory],
     now: datetime,
 ) -> list[ChatMessage]:
-    lines = [f"今天是 {now.year}年{now.month}月{now.day}日。", "# 已经记住的事"]
+    lines = [f"今天是 {now.year}年{now.month}月{now.day}日。"]
+    if intro:
+        lines += [
+            "# 这个群",
+            intro,
+            "（这段只是背景，不要从它里面提取记忆，也不要把整段介绍当成一条记忆。）",
+            "",
+        ]
+    lines.append("# 已经记住的事")
     if shown:
         for n, memory in enumerate(shown, 1):
             who = "制作人" if memory.about == "producer" else memory.character_name or "成员"

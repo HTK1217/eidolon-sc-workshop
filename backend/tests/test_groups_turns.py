@@ -340,3 +340,32 @@ async def test_the_bar_rises_with_each_line(make_client: ClientFactory) -> None:
     detail = (await client.get(f"/api/groups/{group['id']}")).json()
     assert detail["auto_on"] is False
     assert 0 < len(said(detail)) < 20, "没到硬上限，是门槛把它挡住的"
+
+
+async def test_the_group_intro_reaches_replies_and_the_judge(
+    make_client: ClientFactory,
+) -> None:
+    intro = "这是关于 2 月 3 日录音工作的群。ルカ和日花之间有点别扭。"
+    llm = FakeLLM(*([["<ja>うん。</ja><zh>嗯。</zh>"]] * 4))
+    clients = FakeServiceClients(llm)
+    clients.judge.retrieval = {"mano": 0.9, "kogane": 0.9}
+    client = make_client(llm, retrieval_judge=FakeJudge(), clients=clients)
+    described = await make_group(client, intro=intro)
+    empty = await make_group(client)
+
+    await client.post(f"/api/groups/{described['id']}/messages", json={"text": "明天录音的事"})
+    await wait_done(client, described["id"])
+    assert clients.judge.states[-1]["群介绍"] == intro
+    await client.post(f"/api/groups/{empty['id']}/messages", json={"text": "明天录音的事"})
+    await wait_done(client, empty["id"])
+    assert "群介绍" not in clients.judge.states[-1]
+
+    systems = [system_of(prompt) for prompt in llm.prompts]
+    with_intro = [text for text in systems if intro in text]
+    assert len(with_intro) == 2, "两条回复都带这个群的介绍"
+    for text in with_intro:
+        assert "# 这个群" in text
+        assert text.index("# 工作群") < text.index("# 这个群") < text.index("# 制作人")
+    without_intro = [text for text in systems if intro not in text]
+    assert len(without_intro) == 2
+    assert all("# 这个群" not in text for text in without_intro)

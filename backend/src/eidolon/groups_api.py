@@ -24,6 +24,7 @@ class GroupUpdate(BaseModel):
     interval_s: int | None = None
     max_lines: int | None = None
     background_color: str | None = None
+    intro: str | None = None
 
 
 class SayInput(BaseModel):
@@ -92,6 +93,7 @@ def add_group_routes(app: FastAPI, backend: Backend) -> None:
                 max_lines=given.get("max_lines"),
                 background_color=given.get("background_color"),
                 reset_background=reset_background,
+                intro=given.get("intro"),
             )
         except GroupError as e:
             raise HTTPException(400, str(e)) from None

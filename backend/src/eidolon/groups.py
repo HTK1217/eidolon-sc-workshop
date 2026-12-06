@@ -67,6 +67,9 @@ MAX_MEMBERS = 10
 MAX_NAME = 40
 """How long a group's name may be."""
 
+MAX_INTRO = 500
+"""How long the producer's introduction to a group may be, after stripping."""
+
 MAX_SESSION_TITLE = 40
 """How long a title the user gives one group conversation may be."""
 
@@ -134,6 +137,7 @@ CREATE TABLE IF NOT EXISTS group_chats (
     stop_reason TEXT,
     background_color TEXT,
     current_session_id TEXT,
+    intro TEXT NOT NULL DEFAULT '',
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
 );
@@ -194,6 +198,7 @@ class Chat:
     background_color: str | None
     session_id: str
     created_at: str
+    intro: str
 
 
 @dataclass(frozen=True)
@@ -259,7 +264,7 @@ class Groups:
     def _chats(self, db: sqlite3.Connection, user_id: str) -> list[Chat]:
         rows = db.execute(
             "SELECT id, user_id, name, auto_on, interval_s, max_lines, topic_no,"
-            " next_auto_at, created_at, stop_reason, background_color, current_session_id"
+            " next_auto_at, created_at, stop_reason, background_color, current_session_id, intro"
             " FROM group_chats WHERE user_id = ? ORDER BY created_at DESC, rowid DESC",
             (user_id,),
         ).fetchall()
@@ -284,6 +289,7 @@ class Groups:
                     "max_lines": chat.max_lines,
                     "created_at": chat.created_at,
                     "background_color": chat.background_color,
+                    "intro": chat.intro,
                     "icon_url": _icon_url(db, chat.id),
                     "members": [{"id": c.id, "name": c.name} for c in members],
                     "preview": asdict(last) if last is not None else None,
@@ -304,7 +310,7 @@ class Groups:
     def _chat(self, db: sqlite3.Connection, user_id: str, group_id: str) -> Chat | None:
         row = db.execute(
             "SELECT id, user_id, name, auto_on, interval_s, max_lines, topic_no,"
-            " next_auto_at, created_at, stop_reason, background_color, current_session_id"
+            " next_auto_at, created_at, stop_reason, background_color, current_session_id, intro"
             " FROM group_chats WHERE id = ? AND user_id = ?",
             (group_id, user_id),
         ).fetchone()
@@ -334,6 +340,7 @@ class Groups:
             "next_auto_at": chat.next_auto_at,
             "auto_stop_reason": chat.stop_reason,
             "background_color": chat.background_color,
+            "intro": chat.intro,
             "icon_url": _icon_url(db, chat.id),
             "created_at": chat.created_at,
             "members": [{"id": c.id, "name": c.name} for c in members],
@@ -393,6 +400,7 @@ class Groups:
         max_lines: int | None = None,
         background_color: str | None = None,
         reset_background: bool = False,
+        intro: str | None = None,
     ) -> bool:
         """Change what is given; False when the group is not the user's. Turning the
         automatic talk on starts a new topic and has it speak at once."""
@@ -403,10 +411,11 @@ class Groups:
         if max_lines is not None and not MIN_MAX_LINES <= max_lines <= MAX_MAX_LINES:
             raise GroupError(f"每话题句数上限要在 {MIN_MAX_LINES} 到 {MAX_MAX_LINES} 句之间")
         colour = _clean_color(background_color) if background_color is not None else None
+        cleaned_intro = _clean_intro(intro) if intro is not None else None
         now = self._clock()
         return await self._db.write(
             self._update, user_id, group_id, cleaned, chosen, auto_on, interval_s, max_lines,
-            colour, reset_background, now,
+            colour, reset_background, cleaned_intro, now,
         )
 
     def _update(
@@ -421,11 +430,12 @@ class Groups:
         max_lines: int | None,
         background_color: str | None,
         reset_background: bool,
+        intro: str | None,
         now: datetime,
     ) -> bool:
         row = db.execute(
             "SELECT name, auto_on, interval_s, max_lines, topic_no, next_auto_at, stop_reason,"
-            " background_color FROM group_chats WHERE id = ? AND user_id = ?",
+            " background_color, intro FROM group_chats WHERE id = ? AND user_id = ?",
             (group_id, user_id),
         ).fetchone()
         if row is None:
@@ -449,7 +459,7 @@ class Groups:
             next_auto_at = now.isoformat()
         db.execute(
             "UPDATE group_chats SET name = ?, auto_on = ?, interval_s = ?, max_lines = ?,"
-            " topic_no = ?, next_auto_at = ?, stop_reason = ?, background_color = ?,"
+            " topic_no = ?, next_auto_at = ?, stop_reason = ?, background_color = ?, intro = ?,"
             " updated_at = ? WHERE id = ?",
             (
                 row[0] if name is None else name,
@@ -460,6 +470,7 @@ class Groups:
                 next_auto_at,
                 stop_reason,
                 colour,
+                row[8] if intro is None else intro,
                 now.isoformat(),
                 group_id,
             ),
@@ -760,7 +771,7 @@ class Groups:
             max_lines=state["max_lines"], topic_no=state["topic_no"],
             next_auto_at=state["next_auto_at"], stop_reason=state["auto_stop_reason"],
             background_color=state["background_color"], session_id=state["session_id"],
-            created_at=state["created_at"],
+            created_at=state["created_at"], intro=state["intro"],
         )
         lines = state["messages"]
         members = await self._available(user_id, state["members"])
@@ -768,7 +779,7 @@ class Groups:
             return
         latest = lines[-1]["text"] if lines else ""
         roster = [entry["name"] for entry in state["members"]]
-        scores, _ = await self._judged(members, lines, latest, ending=False)
+        scores, _ = await self._judged(members, lines, latest, ending=False, intro=chat.intro)
         chosen = _turn_speakers(members, scores, lines)
         spoken: list[dict] = []
         for member in chosen:
@@ -790,7 +801,7 @@ class Groups:
             owner = self._characters.get(spoken[0]["speaker"])
             if owner is not None:
                 self._group_memories.write_down(
-                    user_id, chat.id, chat.session_id, chat.name, owner,
+                    user_id, chat.id, chat.session_id, chat.name, chat.intro, owner,
                     [member.character for member in members],
                     lines[: -(len(spoken) + 1)], latest, spoken,
                 )
@@ -884,7 +895,9 @@ class Groups:
                 topic_lines >= ENDING_AFTER
                 and (topic_lines - ENDING_AFTER) % ENDING_EVERY == 0
             )
-            scores, ended = await self._judged(members, lines, latest, ending=ending_due)
+            scores, ended = await self._judged(
+                members, lines, latest, ending=ending_due, intro=chat.intro
+            )
             if ended:
                 await self._stop_auto(group_id, "ended")
                 return False
@@ -913,7 +926,7 @@ class Groups:
     def _auto_chat(self, db: sqlite3.Connection, group_id: str) -> Chat | None:
         row = db.execute(
             "SELECT id, user_id, name, auto_on, interval_s, max_lines, topic_no,"
-            " next_auto_at, created_at, stop_reason, background_color, current_session_id"
+            " next_auto_at, created_at, stop_reason, background_color, current_session_id, intro"
             " FROM group_chats WHERE id = ?",
             (group_id,),
         ).fetchone()
@@ -981,6 +994,15 @@ class Groups:
             if self._memories is not None else None
         )
         everyone = "、".join([name for name in roster if name])
+        intro = (
+            f"# 这个群\n{chat.intro}\n"
+            "这是制作人写的群介绍，你们都已经知道，不用他每次重复。\n"
+            "把它当作这群人平时相处的背景：该有的气氛和关系自然体现在语气里，"
+            "不要每句话都点出来，也不要逐句复述。\n"
+            "它是制作人的说法；如果和你自己的性格、或你知道的事实对不上，"
+            "以你自己的设定为准，不要为了迎合它改变说话方式。"
+            if chat.intro else None
+        )
         system = "\n\n".join(
             [
                 *always_known(character, world_prompt),
@@ -992,6 +1014,7 @@ class Groups:
                 "可以回应别人刚才说的，也可以顺着话题补一句，但不要复述别人刚说过的，"
                 "不要替别人说话，不要旁白或描写动作，不要每句都问问题。"
                 "制作人说话时，用「制作人」称呼他。",
+                *([intro] if intro is not None else []),
                 producer_prompt(profile),
                 now_prompt(profile, now, timezone, "typing", tier_prompt(member.status)),
                 *notes_lines(notes),
@@ -1035,6 +1058,7 @@ class Groups:
         latest: str,
         *,
         ending: bool,
+        intro: str,
     ) -> tuple[dict[str, float] | None, bool]:
         """How relevant each member finds the latest line, 0–1, and whether the judge model
         says the topic has naturally wound down; (None, False) without the judge model or
@@ -1068,6 +1092,8 @@ class Groups:
                 [line for line in lines if line["speaker"] != USER_SPEAKER]
             ),
         }
+        if intro:
+            state["群介绍"] = intro
         try:
             answers = await asker.ask(state, questions)
         except Exception:
@@ -1108,6 +1134,8 @@ def _open(db: sqlite3.Connection) -> None:
         db.execute("ALTER TABLE group_chats ADD COLUMN background_color TEXT")
     if "current_session_id" not in columns:
         db.execute("ALTER TABLE group_chats ADD COLUMN current_session_id TEXT")
+    if "intro" not in columns:
+        db.execute("ALTER TABLE group_chats ADD COLUMN intro TEXT NOT NULL DEFAULT ''")
     message_columns = {row[1] for row in db.execute("PRAGMA table_info(group_messages)")}
     if "session_id" not in message_columns:
         db.execute("ALTER TABLE group_messages ADD COLUMN session_id TEXT")
@@ -1147,6 +1175,7 @@ def _chat(row: Sequence) -> Chat:
         stop_reason=row[9],
         background_color=row[10],
         session_id=row[11],
+        intro=row[12],
     )
 
 
@@ -1392,6 +1421,13 @@ def _line_in_prompt(line: dict) -> str:
 def _clean_name(name: str) -> str:
     cleaned = " ".join(name.split())[:MAX_NAME]
     return cleaned or "群聊"
+
+
+def _clean_intro(intro: str) -> str:
+    cleaned = intro.strip()
+    if len(cleaned) > MAX_INTRO:
+        raise GroupError(f"群介绍最多 {MAX_INTRO} 字")
+    return cleaned
 
 
 def _clean_line(text: str) -> str:
