@@ -116,7 +116,7 @@ export const zh = {
     introHint:
       "一两句话就够：这个群在做什么、最近在忙什么、谁和谁之间要注意什么。成员名单她们已经知道，不用写。",
     introPlaceholder:
-      "例：\n【这是关于 2 月 3 日录音工作的群。】\n【最近在忙录音的曲目和收录时间。】\n【ルカ和日花之间有点别扭，美琴夹在中间却没察觉。】",
+      "例:\n【这是关于x月x日录音工作的群】\n【最近在忙录音的曲目和收录时间】\n【xx和xx之间有点别扭,xx夹在中间没察觉到异常】",
     introCount: (n: number, most: number) => `${n}/${most}`,
     introFromTemplate: "从工作模板填入",
     introNoTemplates: "还没有工作模板",
