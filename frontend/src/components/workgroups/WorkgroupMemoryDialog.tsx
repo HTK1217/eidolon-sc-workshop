@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 
+import { MarkedAvatar } from "@/components/app/MarkedAvatar";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -24,24 +25,95 @@ import {
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty";
 import { Spinner } from "@/components/ui/spinner";
 import { copy } from "@/i18n";
+import type { Character } from "@/lib/api";
+import { shortName } from "@/lib/schedule";
 import { formatTimestamp } from "@/lib/timestamp";
+import { cn } from "@/lib/utils";
 import {
   clearWorkgroupMemories,
   deleteWorkgroupMemory,
   listWorkgroupMemories,
+  memoriesOf,
   type WorkgroupMemory,
+  type WorkgroupMember,
 } from "@/lib/workgroups";
 import { TrashIcon } from "@/theme/icons";
 
 const t = copy.workgroups;
 
+/**
+ * 弹窗顶部的成员条：「全部」加群里的当前成员，视觉照 CharacterTabs。
+ * 读屏按 tablist 读，每一项读出全名（短名可能重复）；键盘只走普通的 Tab + Enter/Space。
+ */
+function MemoryMemberTabs({
+  members,
+  characters,
+  selected,
+  onSelect,
+}: {
+  members: readonly WorkgroupMember[];
+  characters: Map<string, Character>;
+  selected: string | null;
+  onSelect: (characterId: string | null) => void;
+}) {
+  return (
+    <div
+      role="tablist"
+      aria-label={t.memoryFilterLabel}
+      className="flex flex-wrap gap-1 pb-1 max-md:flex-nowrap max-md:overflow-x-auto"
+    >
+      <button
+        type="button"
+        role="tab"
+        aria-selected={selected === null}
+        onClick={() => onSelect(null)}
+        className={cn(
+          "flex shrink-0 items-center gap-1 rounded-xl px-2 py-1 text-subtitle outline-none focus-visible:ring-3 focus-visible:ring-ring/50",
+          selected === null ? "bg-muted" : "hover:bg-muted/60",
+        )}
+      >
+        {t.memoryAll}
+      </button>
+      {members.map((member) => {
+        const character = characters.get(member.id);
+        const name = character?.name ?? member.name;
+        const chosen = selected === member.id;
+        return (
+          <button
+            key={member.id}
+            type="button"
+            role="tab"
+            aria-selected={chosen}
+            aria-label={name}
+            title={name}
+            onClick={() => onSelect(member.id)}
+            className={cn(
+              "flex shrink-0 items-center gap-1 rounded-xl px-2 py-1 outline-none focus-visible:ring-3 focus-visible:ring-ring/50",
+              chosen ? "bg-muted" : "hover:bg-muted/60",
+            )}
+          >
+            <MarkedAvatar name={name} src={character?.avatar_url ?? null} size="sm" />
+            <span className="text-subtitle">
+              {shortName({ name, short_name: character?.short_name ?? null })}
+            </span>
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
 /** 这个群自己的记忆：只在这个群内共享；删除一条或清空，别的群不受影响。 */
 export function WorkgroupMemoryDialog({
   groupId,
+  members,
+  characters,
   open,
   onOpenChange,
 }: {
   groupId: string;
+  members: readonly WorkgroupMember[];
+  characters: Map<string, Character>;
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }) {
@@ -50,6 +122,8 @@ export function WorkgroupMemoryDialog({
   const [busy, setBusy] = useState<number | null>(null);
   const [askingClear, setAskingClear] = useState(false);
   const [clearing, setClearing] = useState(false);
+  /** `null` is「全部」; closing and reopening keeps who was chosen, changing group resets it. */
+  const [selected, setSelected] = useState<string | null>(null);
 
   function load() {
     listWorkgroupMemories(groupId).then(
@@ -60,6 +134,18 @@ export function WorkgroupMemoryDialog({
       () => setFailed(true),
     );
   }
+
+  useEffect(() => {
+    setSelected(null);
+  }, [groupId]);
+
+  // A member removed from the group leaves no tab: fall back to「全部」instead of filtering
+  // by someone the strip no longer shows.
+  useEffect(() => {
+    if (selected !== null && !members.some((member) => member.id === selected)) {
+      setSelected(null);
+    }
+  }, [members, selected]);
 
   useEffect(() => {
     if (!open) return;
@@ -97,14 +183,29 @@ export function WorkgroupMemoryDialog({
     }
   }
 
+  const chosenMember =
+    selected === null ? null : (members.find((member) => member.id === selected) ?? null);
+  const chosenId = chosenMember?.id ?? null;
+  const chosenName = chosenMember
+    ? (characters.get(chosenMember.id)?.name ?? chosenMember.name)
+    : null;
+  const shown = memories === null ? [] : memoriesOf(memories, chosenId);
+
   return (
     <>
       <Dialog open={open} onOpenChange={onOpenChange}>
-        <DialogContent className="max-h-[85dvh] overflow-hidden">
+        <DialogContent className="max-h-[85dvh] overflow-hidden sm:max-w-lg">
           <DialogHeader>
             <DialogTitle>{t.memoryTitle}</DialogTitle>
             <DialogDescription>{t.memoryDescription}</DialogDescription>
           </DialogHeader>
+
+          <MemoryMemberTabs
+            members={members}
+            characters={characters}
+            selected={chosenId}
+            onSelect={setSelected}
+          />
 
           {failed && (
             <p role="alert" className="text-meta text-destructive">
@@ -116,17 +217,19 @@ export function WorkgroupMemoryDialog({
             <div className="flex h-32 items-center justify-center">
               <Spinner className="size-5 text-muted-foreground" aria-label={t.memoryLoading} />
             </div>
-          ) : memories.length === 0 ? (
+          ) : shown.length === 0 ? (
             <Empty>
               <EmptyHeader>
-                <EmptyTitle>{t.memoryEmpty}</EmptyTitle>
+                <EmptyTitle>
+                  {chosenId === null ? t.memoryEmpty : t.memoryEmptyFor(chosenName ?? "")}
+                </EmptyTitle>
                 <EmptyDescription>{t.memoryDescription}</EmptyDescription>
               </EmptyHeader>
             </Empty>
           ) : (
             <div className="max-h-[55dvh] overflow-y-auto">
               <ul className="flex flex-col divide-y">
-                {memories.map((memory) => (
+                {shown.map((memory) => (
                   <li key={memory.id} className="flex items-start gap-2 py-3">
                     <div className="min-w-0 flex-1">
                       <p

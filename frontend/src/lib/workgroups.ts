@@ -239,3 +239,16 @@ export function previewText(message: WorkgroupMessage | null): string {
   if (message.speaker === "user") return `你：${message.text}`;
   return `${message.name}：${message.zh || message.text}`;
 }
+
+/**
+ * What the memory dialog lists: every memory for「全部」(`characterId === null`), or only the ones
+ * whose owner is `characterId`. The owner is the name at the line's bottom left — not `about`; the
+ * order stays as the API gave it (newest first).
+ */
+export function memoriesOf(
+  memories: WorkgroupMemory[],
+  characterId: string | null,
+): WorkgroupMemory[] {
+  if (characterId === null) return memories;
+  return memories.filter((memory) => memory.character_id === characterId);
+}

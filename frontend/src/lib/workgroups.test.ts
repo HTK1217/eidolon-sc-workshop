@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vitest";
 
-import { previewText, topicLineCount, type WorkgroupMessage } from "@/lib/workgroups";
+import {
+  memoriesOf,
+  previewText,
+  topicLineCount,
+  type WorkgroupMemory,
+  type WorkgroupMessage,
+} from "@/lib/workgroups";
 
 function line(overrides: Partial<WorkgroupMessage>): WorkgroupMessage {
   return {
@@ -48,5 +54,42 @@ describe("本话题她说了几句", () => {
       ],
     };
     expect(topicLineCount(group)).toBe(2);
+  });
+});
+
+function memory(overrides: Partial<WorkgroupMemory>): WorkgroupMemory {
+  return {
+    id: 1,
+    character_id: "mano",
+    character_name: "櫻木真乃",
+    about: "producer",
+    text: "喜欢抹茶",
+    created_at: "2026-12-02T10:00:00Z",
+    superseded: false,
+    ...overrides,
+  };
+}
+
+describe("群记忆按主人筛选", () => {
+  const memories = [
+    memory({ id: 1, character_id: "mano", text: "记得的事一" }),
+    memory({ id: 2, character_id: "kogane", about: "kogane", text: "记得的事二" }),
+    memory({ id: 3, character_id: "mano", about: "mano", text: "记得的事三" }),
+    memory({ id: 4, character_id: "mano", text: "记得的事四", superseded: true }),
+  ];
+
+  it("「全部」时原样返回，顺序不变", () => {
+    expect(memoriesOf(memories, null)).toEqual(memories);
+  });
+
+  it("按 character_id 过滤，不看 about；没有记忆时是空列表", () => {
+    expect(memoriesOf(memories, "mano").map((item) => item.id)).toEqual([1, 3, 4]);
+    expect(memoriesOf(memories, "kogane").map((item) => item.id)).toEqual([2]);
+    expect(memoriesOf(memories, "mano").map((item) => item.about)).toEqual([
+      "producer",
+      "mano",
+      "producer",
+    ]);
+    expect(memoriesOf(memories, "hiori")).toEqual([]);
   });
 });

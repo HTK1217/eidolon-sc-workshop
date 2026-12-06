@@ -61,7 +61,7 @@ export const zh = {
     createFailed: "工作群没能建起来",
     settings: "群设置",
     settingsDescription: (name: string) => `${name}的成员和自动对话`,
-    /** 页首齿轮旁的更多菜单：新对话、历史对话、群记忆。 */
+    /** 页首齿轮旁的更多菜单：新对话、历史对话。 */
     more: "更多操作",
     newConversation: "新对话",
     newConversationTitle: "开始新对话？",
@@ -81,6 +81,10 @@ export const zh = {
     memoryDescription:
       "这个群记得的事：关于你，也关于成员自己说过的持久事实和计划；只在群内共享，提起时不说谁听来的。",
     memoryEmpty: "这个群还没有记忆",
+    /** 群记忆弹窗里成员条的读屏名；第一项是「全部」。 */
+    memoryFilterLabel: "按成员筛选群记忆",
+    memoryAll: "全部",
+    memoryEmptyFor: (name: string) => `${name}还没有记住什么`,
     memoryLoading: "正在读取群记忆",
     memoryLoadFailed: "群记忆没能读取",
     memorySuperseded: "已被取代",
@@ -88,7 +92,7 @@ export const zh = {
     memoryAboutProducer: "关于制作人",
     memoryAboutMember: "关于成员",
     memoryDelete: "删除这条记忆",
-    memoryClear: "清空群记忆",
+    memoryClear: "清空群记忆（全部）",
     memoryClearing: "正在清空…",
     memoryClearTitle: "清空这个群的记忆？",
     memoryClearDescription: "群里的角色会忘掉这些事，无法恢复。",
