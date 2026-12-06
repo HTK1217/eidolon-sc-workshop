@@ -67,6 +67,9 @@ MAX_MEMBERS = 10
 MAX_NAME = 40
 """How long a group's name may be."""
 
+MAX_SESSION_TITLE = 40
+"""How long a title the user gives one group conversation may be."""
+
 DEFAULT_INTERVAL = 20
 MIN_INTERVAL = 5
 MAX_INTERVAL = 120
@@ -138,7 +141,8 @@ CREATE TABLE IF NOT EXISTS group_sessions (
     id TEXT PRIMARY KEY,
     group_id TEXT NOT NULL REFERENCES group_chats(id) ON DELETE CASCADE,
     user_id TEXT NOT NULL REFERENCES users(id),
-    created_at TEXT NOT NULL
+    created_at TEXT NOT NULL,
+    title TEXT
 );
 CREATE INDEX IF NOT EXISTS group_sessions_by_group ON group_sessions (group_id, created_at);
 CREATE TABLE IF NOT EXISTS group_icons (
@@ -519,6 +523,49 @@ class Groups:
         last line; None when the group is not the user's."""
         return await self._db.read(self._conversations, user_id, group_id)
 
+    async def set_conversation_title(
+        self, user_id: str, group_id: str, session_id: str, title: str | None
+    ) -> tuple[bool, str | None]:
+        """Set or clear one conversation's title; False when it is not the user's in that
+        group. Clearing (an empty title) restores the automatic first-line title."""
+        if not await self._db.read(self._owns_session, user_id, group_id, session_id):
+            return False, None
+        cleaned = title.strip() if title is not None else None
+        if cleaned is not None and len(cleaned) > MAX_SESSION_TITLE:
+            raise GroupError(f"对话标题最多 {MAX_SESSION_TITLE} 个字")
+        if cleaned == "":
+            cleaned = None
+        changed = await self._db.write(
+            self._set_conversation_title, user_id, group_id, session_id, cleaned
+        )
+        return changed, cleaned if changed else None
+
+    def _owns_session(
+        self, db: sqlite3.Connection, user_id: str, group_id: str, session_id: str
+    ) -> bool:
+        kept = db.execute(
+            "SELECT 1 FROM group_sessions s JOIN group_chats g ON g.id = s.group_id"
+            " WHERE s.id = ? AND s.group_id = ? AND s.user_id = ? AND g.user_id = ?",
+            (session_id, group_id, user_id, user_id),
+        ).fetchone()
+        return kept is not None
+
+    def _set_conversation_title(
+        self,
+        db: sqlite3.Connection,
+        user_id: str,
+        group_id: str,
+        session_id: str,
+        title: str | None,
+    ) -> bool:
+        cursor = db.execute(
+            "UPDATE group_sessions SET title = ?"
+            " WHERE id = ? AND group_id = ? AND user_id = ?"
+            " AND EXISTS (SELECT 1 FROM group_chats WHERE id = ? AND user_id = ?)",
+            (title, session_id, group_id, user_id, group_id, user_id),
+        )
+        return cursor.rowcount > 0
+
     def _conversations(
         self, db: sqlite3.Connection, user_id: str, group_id: str
     ) -> list[dict] | None:
@@ -529,7 +576,7 @@ class Groups:
         if group is None:
             return None
         rows = db.execute(
-            "SELECT s.id, s.created_at,"
+            "SELECT s.id, s.created_at, s.title,"
             " (SELECT COUNT(*) FROM group_messages m WHERE m.session_id = s.id),"
             " (SELECT text FROM group_messages m WHERE m.session_id = s.id AND m.speaker = ?"
             "  ORDER BY m.id LIMIT 1),"
@@ -546,12 +593,13 @@ class Groups:
             {
                 "id": row[0],
                 "created_at": row[1],
+                "title": row[2],
                 "current": row[0] == group[0],
-                "message_count": row[2],
-                "first_user_text": row[3],
+                "message_count": row[3],
+                "first_user_text": row[4],
                 "last_message": (
-                    {"speaker": row[4], "text": row[5], "zh": row[6] or ""}
-                    if row[4] is not None else None
+                    {"speaker": row[5], "text": row[6], "zh": row[7] or ""}
+                    if row[5] is not None else None
                 ),
             }
             for row in rows
@@ -1063,6 +1111,9 @@ def _open(db: sqlite3.Connection) -> None:
     message_columns = {row[1] for row in db.execute("PRAGMA table_info(group_messages)")}
     if "session_id" not in message_columns:
         db.execute("ALTER TABLE group_messages ADD COLUMN session_id TEXT")
+    session_columns = {row[1] for row in db.execute("PRAGMA table_info(group_sessions)")}
+    if "title" not in session_columns:
+        db.execute("ALTER TABLE group_sessions ADD COLUMN title TEXT")
     # Every group made before conversations existed gets one holding its history.
     rows = db.execute(
         "SELECT id, user_id, created_at FROM group_chats WHERE current_session_id IS NULL"

@@ -17,15 +17,23 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Drawer, DrawerContent, DrawerDescription, DrawerHeader, DrawerTitle } from "@/components/ui/drawer";
+import { Input } from "@/components/ui/input";
 import { Spinner } from "@/components/ui/spinner";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { copy } from "@/i18n";
-import { ApiError, deleteConversation, listConversations, type Character } from "@/lib/api";
+import {
+  ApiError,
+  deleteConversation,
+  listConversations,
+  renameConversation,
+  type Character,
+} from "@/lib/api";
+import { trimmedTitle, titleTooLong } from "@/lib/conversationTitle";
 import { toFailure, type Failure } from "@/lib/failure";
 import { pastDay, pastRows, type PastRow } from "@/lib/pastConversations";
 import { cn } from "@/lib/utils";
 import { herVars } from "@/theme/herVars";
-import { EndedIcon, TrashIcon } from "@/theme/icons";
+import { EditIcon, EndedIcon, TrashIcon } from "@/theme/icons";
 
 import { PreviewText } from "./PreviewText";
 
@@ -66,6 +74,10 @@ export function PastConversations({
   const [confirmingDelete, setConfirmingDelete] = useState(false);
   const [deleting, setDeleting] = useState<ReadonlySet<string>>(new Set());
   const [failure, setFailure] = useState<Failure | null>(null);
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [titleDraft, setTitleDraft] = useState("");
+  const [savingTitle, setSavingTitle] = useState(false);
+  const [editFailure, setEditFailure] = useState<Failure | null>(null);
 
   // 打开时重读；收起时留着，收起的动画里内容不消失。
   useEffect(() => {
@@ -73,6 +85,8 @@ export function PastConversations({
     let gone = false;
     setRows(null);
     setFailure(null);
+    setEditingId(null);
+    setEditFailure(null);
     listConversations(character.id).then(
       (listed) => !gone && setRows(pastRows(listed)),
       () => !gone && setRows("failed"),
@@ -89,6 +103,49 @@ export function PastConversations({
   function askToRemove(row: PastRow) {
     setPendingDelete(row);
     setConfirmingDelete(true);
+  }
+
+  function startEditing(row: PastRow) {
+    setEditingId(row.conversation.id);
+    setTitleDraft(row.conversation.title ?? "");
+    setEditFailure(null);
+  }
+
+  function cancelEditing() {
+    setEditingId(null);
+    setEditFailure(null);
+  }
+
+  async function saveTitle(row: PastRow) {
+    if (savingTitle) return;
+    if (titleTooLong(titleDraft)) {
+      setEditFailure({ message: t.titleTooLong, signedOut: false });
+      return;
+    }
+    const id = row.conversation.id;
+    setSavingTitle(true);
+    setEditFailure(null);
+    try {
+      const next = trimmedTitle(titleDraft);
+      const updated = await renameConversation(id, next);
+      setRows((listed) =>
+        Array.isArray(listed)
+          ? listed.map((entry) =>
+              entry.conversation.id === id
+                ? {
+                    ...entry,
+                    conversation: { ...entry.conversation, title: updated.title },
+                  }
+                : entry,
+            )
+          : listed,
+      );
+      setEditingId(null);
+    } catch (e) {
+      setEditFailure(toFailure(e));
+    } finally {
+      setSavingTitle(false);
+    }
   }
 
   async function remove(row: PastRow) {
@@ -144,48 +201,99 @@ export function PastConversations({
               key={row.conversation.id}
               className={cn("flex items-center gap-1 rounded-lg pr-2", isSelected ? "bg-muted" : "hover:bg-muted/60")}
             >
-              <button
-                type="button"
-                aria-current={isSelected ? "true" : undefined}
-                onClick={() => onPick(row)}
-                className="flex min-h-14 min-w-0 flex-1 flex-col gap-0.5 rounded-lg px-3 py-2 text-left outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
-              >
-                <span className="flex items-center gap-2">
-                  <span className={cn("min-w-0 flex-1 truncate text-sm font-medium", !title && "tabular-nums")}>
-                    {title ?? day}
-                  </span>
-                  {title && <span className="shrink-0 text-meta text-muted-foreground tabular-nums">{day}</span>}
-                  {row.conversation.ended && (
-                    <span className="flex shrink-0 items-center gap-1 text-meta text-muted-foreground">
-                      <EndedIcon aria-hidden className="size-3" />
-                      {t.ended}
-                    </span>
-                  )}
-                  {row.isCurrent && <Badge variant="secondary">{t.current}</Badge>}
-                </span>
-                <span className="truncate text-preview text-muted-foreground tabular-nums">
-                  <PreviewText preview={row.preview} name={character.name} />
-                </span>
-              </button>
-              {row.isCurrent ? (
-                <span aria-hidden className="size-7 shrink-0" />
+              {editingId === row.conversation.id ? (
+                <div className="flex min-w-0 flex-1 flex-col gap-1 px-3 py-2">
+                  <div className="flex items-center gap-2">
+                    <Input
+                      value={titleDraft}
+                      onChange={(event) => setTitleDraft(event.target.value)}
+                      onKeyDown={(event) => {
+                        if (event.key === "Enter") {
+                          event.preventDefault();
+                          void saveTitle(row);
+                        } else if (event.key === "Escape") {
+                          event.preventDefault();
+                          event.stopPropagation();
+                          cancelEditing();
+                        }
+                      }}
+                      placeholder={title ?? day}
+                      aria-label={t.rename}
+                      autoComplete="off"
+                      autoFocus
+                      disabled={savingTitle}
+                      className="min-w-0 flex-1"
+                    />
+                    <Button size="sm" onClick={() => void saveTitle(row)} disabled={savingTitle}>
+                      {savingTitle ? t.titleSaving : t.titleSave}
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      onClick={cancelEditing}
+                      disabled={savingTitle}
+                    >
+                      {copy.common.cancel}
+                    </Button>
+                  </div>
+                  <p className="text-preview text-muted-foreground">{t.renameHint}</p>
+                  {editFailure && <FailureNotice failure={editFailure} />}
+                </div>
               ) : (
-                <Tooltip>
-                  <TooltipTrigger
-                    render={
-                      <Button
-                        variant="ghost"
-                        size="icon-sm"
-                        aria-label={t.removeLabel(label(row))}
-                        disabled={busy}
-                        onClick={() => askToRemove(row)}
-                      />
-                    }
+                <>
+                  <button
+                    type="button"
+                    aria-current={isSelected ? "true" : undefined}
+                    onClick={() => onPick(row)}
+                    className="flex min-h-14 min-w-0 flex-1 flex-col gap-0.5 rounded-lg px-3 py-2 text-left outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
                   >
-                    {busy ? <Spinner /> : <TrashIcon />}
-                  </TooltipTrigger>
-                  <TooltipContent>{t.remove}</TooltipContent>
-                </Tooltip>
+                    <span className="flex items-center gap-2">
+                      <span className={cn("min-w-0 flex-1 truncate text-sm font-medium", !title && "tabular-nums")}>
+                        {title ?? day}
+                      </span>
+                      {title && <span className="shrink-0 text-meta text-muted-foreground tabular-nums">{day}</span>}
+                      {row.conversation.ended && (
+                        <span className="flex shrink-0 items-center gap-1 text-meta text-muted-foreground">
+                          <EndedIcon aria-hidden className="size-3" />
+                          {t.ended}
+                        </span>
+                      )}
+                      {row.isCurrent && <Badge variant="secondary">{t.current}</Badge>}
+                    </span>
+                    <span className="truncate text-preview text-muted-foreground tabular-nums">
+                      <PreviewText preview={row.preview} name={character.name} />
+                    </span>
+                  </button>
+                  <Button
+                    variant="ghost"
+                    size="icon-sm"
+                    aria-label={t.renameLabel(label(row))}
+                    disabled={busy}
+                    onClick={() => startEditing(row)}
+                  >
+                    <EditIcon aria-hidden />
+                  </Button>
+                  {row.isCurrent ? (
+                    <span aria-hidden className="size-7 shrink-0" />
+                  ) : (
+                    <Tooltip>
+                      <TooltipTrigger
+                        render={
+                          <Button
+                            variant="ghost"
+                            size="icon-sm"
+                            aria-label={t.removeLabel(label(row))}
+                            disabled={busy}
+                            onClick={() => askToRemove(row)}
+                          />
+                        }
+                      >
+                        {busy ? <Spinner /> : <TrashIcon />}
+                      </TooltipTrigger>
+                      <TooltipContent>{t.remove}</TooltipContent>
+                    </Tooltip>
+                  )}
+                </>
               )}
             </div>
           );

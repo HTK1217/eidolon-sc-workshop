@@ -64,6 +64,8 @@ export type WorkgroupDetail = WorkgroupSummary & {
 export type WorkgroupConversation = {
   id: string;
   created_at: string;
+  /** The user's own title; null means the first user line is the title. */
+  title: string | null;
   current: boolean;
   message_count: number;
   first_user_text: string | null;
@@ -168,6 +170,24 @@ export async function listWorkgroupConversations(
 ): Promise<WorkgroupConversation[]> {
   return json(
     await api(`/api/groups/${encodeURIComponent(groupId)}/conversations`),
+  );
+}
+
+/** Name one group conversation, or clear it with null to go back to its first line. */
+export async function renameWorkgroupConversation(
+  groupId: string,
+  sessionId: string,
+  title: string | null,
+): Promise<{ id: string; title: string | null }> {
+  return json(
+    await api(
+      `/api/groups/${encodeURIComponent(groupId)}/conversations/${encodeURIComponent(sessionId)}`,
+      {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ title }),
+      },
+    ),
   );
 }
 

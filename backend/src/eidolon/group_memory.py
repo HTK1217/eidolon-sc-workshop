@@ -63,7 +63,7 @@ class Memory:
     column existed (they have no source to show)."""
     session_created_at: str | None = None
     session_title: str | None = None
-    """The session's first user line, its automatic title until a custom one exists."""
+    """The session's custom title, or its first user line when it has none."""
 
     @property
     def holding(self) -> bool:
@@ -229,9 +229,9 @@ class GroupMemories:
         rows = db.execute(
             "SELECT m.id, m.group_id, m.character_id, m.about, m.text, m.created_at,"
             " m.superseded_by, m.session_id, s.created_at,"
-            " (SELECT gm.text FROM group_messages gm"
+            " COALESCE(s.title, (SELECT gm.text FROM group_messages gm"
             "  WHERE gm.session_id = m.session_id AND gm.speaker = 'user'"
-            "  ORDER BY gm.id LIMIT 1)"
+            "  ORDER BY gm.id LIMIT 1))"
             " FROM group_memories m JOIN group_chats g ON g.id = m.group_id"
             " LEFT JOIN group_sessions s ON s.id = m.session_id"
             " WHERE m.group_id = ? AND g.user_id = ? ORDER BY m.id DESC",

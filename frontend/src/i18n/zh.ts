@@ -76,6 +76,12 @@ export const zh = {
     historyMessages: (n: number) => `${n} 句`,
     historyLoading: "正在读取历史对话",
     historyLoadFailed: "历史对话没能读取",
+    historyRename: "改标题",
+    historyRenameLabel: (label: string) => `改标题：${label}`,
+    historyRenameHint: "留空就恢复自动标题（这段的第一句话）。",
+    historyTitleTooLong: "标题最多 40 个字",
+    historySave: "保存",
+    historySaving: "正在保存…",
     memory: "群记忆",
     memoryTitle: "群记忆",
     memoryDescription:
@@ -380,6 +386,12 @@ export const zh = {
       /** 面板里历史对话那几行右端的删除键和它的确认框；`label` 是对话标题，没有标题时是日期。 */
       remove: "删除",
       removeLabel: (label: string) => `删除对话：${label}`,
+      rename: "改标题",
+      renameLabel: (label: string) => `改标题：${label}`,
+      renameHint: "留空就只显示日期；模型起的标题清掉后不会再自动起。",
+      titleTooLong: "标题最多 40 个字",
+      titleSave: "保存",
+      titleSaving: "正在保存…",
       removeTitle: (label: string) => `删除「${label}」？`,
       removeDescription:
         "这段对话里的消息、通话记录和送礼记录都会彻底删除，无法恢复。她在这段对话里记下的事不受影响，可以在设置的「记忆」里删除。",

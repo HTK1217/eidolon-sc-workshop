@@ -1141,6 +1141,20 @@ export async function deleteConversation(id: string): Promise<void> {
   await expectNoContent(await api(`/api/conversations/${encodeURIComponent(id)}`, { method: "DELETE" }));
 }
 
+/** Names one of her conversations, or clears it with null (GLOSSARY.md「对话标题」). */
+export async function renameConversation(
+  id: string,
+  title: string | null,
+): Promise<{ id: string; title: string | null }> {
+  return json(
+    await api(`/api/conversations/${encodeURIComponent(id)}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ title }),
+    }),
+  );
+}
+
 /** Each character's newest conversation with the user, with its last message; characters
  * the user has never talked to are left out. */
 export async function listLatestConversations(): Promise<LatestConversation[]> {

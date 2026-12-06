@@ -2,9 +2,9 @@
 typed or in a call, the turn's background model names it, after the turn, holding up
 nothing, memory on or off, she having ended it in that turn or not; the deployer's model
 is held till it is named, replaced meanwhile or not, and a turn on the user's own
-background model is named by it. Her conversations list it with its title, which is
-never changed after; one the model failed to name, or named with nothing, has none, and
-is not named again. The model reads the record up to then, events and all, but no
+background model is named by it. Her conversations list it with its title, which the model
+sets once and the user may override; one the model failed to name, or named with nothing,
+has none, and is not named again. The model reads the record up to then, events and all, but no
 memories; what it answers is cut down to a title. No one but the user sees it: not she,
 nor memory, nor the admin's dashboard, which counts naming as the background model's,
 nor the logs; deleting the user deletes it. A database from before titles lists its
@@ -112,6 +112,53 @@ async def test_the_third_turn_names_the_conversation_once(make_client: ClientFac
 
     assert (after_two, after_three, after_four) == ([None], [TITLE], [TITLE])
     assert len(background.prompts) == 1
+
+
+async def test_the_user_can_name_and_clear_a_conversation(make_client: ClientFactory):
+    client = make_client(
+        FakeLLM(*[REPLY] * 4), background_llm=FakeBackgroundLLM(TITLE)
+    )
+    conversation = await start_conversation(client)
+    await say(client, conversation, 3)
+    assert await listed_titles(client) == [TITLE]
+
+    renamed = await client.patch(
+        f"/api/conversations/{conversation}", json={"title": " 生日礼物 "}
+    )
+    assert renamed.status_code == 200, renamed.text
+    assert renamed.json() == {"id": conversation, "title": "生日礼物"}
+    assert await listed_titles(client) == ["生日礼物"]
+
+    cleared = await client.patch(f"/api/conversations/{conversation}", json={"title": ""})
+    assert cleared.status_code == 200, cleared.text
+    assert cleared.json() == {"id": conversation, "title": None}
+    assert await listed_titles(client) == [None]
+
+    too_long = await client.patch(
+        f"/api/conversations/{conversation}", json={"title": "字" * 41}
+    )
+    assert too_long.status_code == 400, too_long.text
+    missing = await client.patch("/api/conversations/nope", json={"title": "没有这段"})
+    assert missing.status_code == 404, missing.text
+    friend = make_client(FakeLLM(), "friend")
+    someone_elses = await friend.patch(
+        f"/api/conversations/{conversation}", json={"title": "不是她的"}
+    )
+    assert someone_elses.status_code == 404, someone_elses.text
+
+
+async def test_a_user_title_is_not_overwritten_by_the_model(make_client: ClientFactory):
+    background = FakeBackgroundLLM(TITLE)
+    client = make_client(FakeLLM(*[REPLY] * 4), background_llm=background)
+    conversation = await start_conversation(client)
+    named = await client.patch(
+        f"/api/conversations/{conversation}", json={"title": "生日礼物"}
+    )
+    assert named.status_code == 200, named.text
+
+    await say(client, conversation, 3)
+    assert await listed_titles(client) == ["生日礼物"]
+    assert naming(background.prompts) == []
 
 
 async def test_naming_holds_up_no_reply(make_client: ClientFactory):

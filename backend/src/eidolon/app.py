@@ -94,6 +94,9 @@ HEALTH_TIMEOUT = 5.0
 """How long, in seconds, the health check may take before the backend is taken not to
 serve: its threads may all be taken."""
 
+MAX_CONVERSATION_TITLE = 40
+"""How long a title the user gives a conversation may be, in characters."""
+
 _PICTURE_CACHE = {"Cache-Control": "public, max-age=86400"}
 """Avatars and call backgrounds change only with a deploy (ADR-0003): browsers keep them a
 day, then revalidate by ETag, so lists showing every avatar don't download them each visit."""
@@ -122,6 +125,11 @@ def _picture(path: Path, request: Request) -> Response:
 
 class NewConversation(BaseModel):
     character_id: str
+
+
+class ConversationTitle(BaseModel):
+    title: str | None
+    """The title the user gives a conversation; null or empty clears it."""
 
 
 class TurnInput(BaseModel):
@@ -696,6 +704,21 @@ def create_app(backend: Backend) -> FastAPI:
             await store.delete_conversation(conversation)
         except IsCurrent:
             raise HTTPException(409, "当前对话不能删除") from None
+
+    @app.patch("/api/conversations/{conversation_id}")
+    async def rename_conversation(
+        conversation_id: str, body: ConversationTitle, user_id: UserId
+    ) -> dict:
+        """Name or clear one of her conversations (GLOSSARY.md「对话标题」); null/empty clears
+        the title, and the model will not name that conversation again."""
+        conversation = await conversation_or_404(conversation_id, user_id)
+        cleaned = body.title.strip() if body.title is not None else None
+        if cleaned is not None and len(cleaned) > MAX_CONVERSATION_TITLE:
+            raise HTTPException(400, f"标题最多 {MAX_CONVERSATION_TITLE} 个字")
+        if cleaned == "":
+            cleaned = None
+        await store.set_title(conversation.id, cleaned)
+        return {"id": conversation.id, "title": cleaned}
 
     @app.get("/api/conversations/{conversation_id}/messages")
     async def list_messages(conversation_id: str, user_id: UserId) -> list[dict]:

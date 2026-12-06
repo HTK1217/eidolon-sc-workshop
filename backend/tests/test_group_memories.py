@@ -89,6 +89,14 @@ async def test_a_memory_belongs_to_the_conversation_it_was_said_in(
     assert found[0]["session_title"] == "我养了一只叫小白的猫"
     assert found[0]["session_created_at"] is not None
 
+    renamed = await client.patch(
+        f"/api/groups/{group['id']}/conversations/{first_session}",
+        json={"title": "小白的事"},
+    )
+    assert renamed.status_code == 200, renamed.text
+    found = await memories(client, group["id"])
+    assert found[0]["session_title"] == "小白的事", "来源跟着会话的自定义标题走"
+
 
 async def test_group_memories_are_shared_but_superseded_only_by_their_owner(
     make_client: ClientFactory, characters: CharacterConfig
