@@ -26,15 +26,22 @@ import {
   Field,
   FieldContent,
   FieldDescription,
-  FieldGroup,
   FieldLabel,
+  FieldLegend,
+  FieldSet,
 } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
+import { Select, SelectContent, SelectItem, SelectTrigger } from "@/components/ui/select";
+import { Separator } from "@/components/ui/separator";
 import { Spinner } from "@/components/ui/spinner";
 import { Switch } from "@/components/ui/switch";
+import { Textarea } from "@/components/ui/textarea";
 import { copy } from "@/i18n";
+import { getWorkTemplates, type WorkTemplate } from "@/lib/api";
 import {
+  appendIntroTemplate,
   dissolveWorkgroup,
+  MAX_INTRO,
   removeWorkgroupIcon,
   updateWorkgroup,
   uploadWorkgroupIcon,
@@ -69,6 +76,10 @@ export function WorkgroupSettings({
     [characters],
   );
   const [name, setName] = useState(group.name);
+  const [intro, setIntro] = useState(group.intro);
+  const [templates, setTemplates] = useState<WorkTemplate[] | null>(null);
+  const [templatePick, setTemplatePick] = useState("");
+  const [templateNotice, setTemplateNotice] = useState<string | null>(null);
   const [chosen, setChosen] = useState<string[]>(group.members.map((m) => m.id));
   const [auto, setAuto] = useState(group.auto_on);
   const [intervalS, setIntervalS] = useState(String(group.interval_s));
@@ -84,6 +95,9 @@ export function WorkgroupSettings({
   useEffect(() => {
     if (!open) return;
     setName(group.name);
+    setIntro(group.intro);
+    setTemplatePick("");
+    setTemplateNotice(null);
     setChosen(group.members.map((member) => member.id));
     setAuto(group.auto_on);
     setIntervalS(String(group.interval_s));
@@ -96,6 +110,19 @@ export function WorkgroupSettings({
     // 只在这一页打开、或换了群时重置；开着时页面每两秒重读一次，不能把正在改的输入冲掉。
   }, [open, group.id]);
 
+  useEffect(() => {
+    if (!open) return;
+    let gone = false;
+    setTemplates(null);
+    getWorkTemplates().then(
+      (listed) => !gone && setTemplates(listed),
+      () => !gone && setTemplates([]),
+    );
+    return () => {
+      gone = true;
+    };
+  }, [open]);
+
   const intervalValue = Number(intervalS);
   const maxValue = Number(maxLines);
   const intervalOk =
@@ -103,6 +130,23 @@ export function WorkgroupSettings({
   const maxOk =
     Number.isInteger(maxValue) && maxValue >= 4 && maxValue <= 40;
   const membersOk = chosen.length >= FEWEST && chosen.length <= MOST;
+  const templateItems = (templates ?? []).map((template) => ({
+    value: template.id,
+    label: template.name,
+  }));
+
+  function appendTemplate(templateId: string) {
+    setTemplatePick("");
+    const template = templates?.find((entry) => entry.id === templateId);
+    if (!template) return;
+    const appended = appendIntroTemplate(intro, template);
+    if (appended === null) {
+      setTemplateNotice(t.introTemplateTooLong);
+      return;
+    }
+    setIntro(appended);
+    setTemplateNotice(null);
+  }
 
   async function save() {
     if (busy || !intervalOk || !maxOk || !membersOk) return;
@@ -116,6 +160,7 @@ export function WorkgroupSettings({
         interval_s: intervalValue,
         max_lines: maxValue,
         background_color: colour,
+        intro,
       });
       onSaved(updated);
       onOpenChange(false);
@@ -170,152 +215,225 @@ export function WorkgroupSettings({
   return (
     <>
       <Dialog open={open} onOpenChange={onOpenChange}>
-        <DialogContent className="max-h-[90dvh] overflow-y-auto">
+        <DialogContent className="max-h-[calc(100dvh-2rem)] grid-rows-[auto_minmax(0,1fr)_auto] overflow-hidden sm:max-w-lg">
           <DialogHeader>
             <DialogTitle>{t.settings}</DialogTitle>
             <DialogDescription>{t.settingsDescription(group.name)}</DialogDescription>
           </DialogHeader>
-          <FieldGroup>
-            <Field>
-              <FieldLabel htmlFor="workgroup-settings-name">{t.fieldName}</FieldLabel>
-              <Input
-                id="workgroup-settings-name"
-                value={name}
-                onChange={(event) => setName(event.target.value)}
-                maxLength={40}
-              />
-            </Field>
-            <Field>
-              <FieldLabel>{t.icon}</FieldLabel>
-              <div className="flex flex-wrap items-center gap-3">
-                <WorkgroupIcon group={group} characters={byId} size="lg" />
-                <div className="flex flex-wrap items-center gap-2">
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    onClick={() => iconInput.current?.click()}
-                    disabled={iconBusy}
-                  >
-                    {iconBusy ? <Spinner /> : <PhotoIcon aria-hidden />}
-                    {iconBusy ? t.changingIcon : t.chooseIcon}
-                  </Button>
-                  {group.icon_url && (
+
+          <div className="flex min-h-0 flex-col gap-4 overflow-y-auto pr-1 [scrollbar-gutter:stable]">
+            <FieldSet>
+              <FieldLegend>{t.sectionGroup}</FieldLegend>
+              <Field>
+                <FieldLabel htmlFor="workgroup-settings-name">{t.fieldName}</FieldLabel>
+                <Input
+                  id="workgroup-settings-name"
+                  value={name}
+                  onChange={(event) => setName(event.target.value)}
+                  maxLength={40}
+                />
+              </Field>
+              <Field>
+                <FieldLabel>{t.appearance}</FieldLabel>
+                <div className="flex flex-wrap items-center gap-3">
+                <div className="flex min-h-14 shrink-0 items-center">
+                  <WorkgroupIcon group={group} characters={byId} size="lg" />
+                </div>
+                  <div className="flex flex-wrap items-center gap-2">
                     <Button
                       type="button"
-                      variant="ghost-destructive"
+                      variant="outline"
                       size="sm"
-                      onClick={clearIcon}
+                      onClick={() => iconInput.current?.click()}
                       disabled={iconBusy}
                     >
-                      <TrashIcon aria-hidden />
-                      {t.removeIcon}
+                      {iconBusy ? <Spinner /> : <PhotoIcon aria-hidden />}
+                      {iconBusy ? t.changingIcon : t.chooseIcon}
                     </Button>
-                  )}
+                    {group.icon_url && (
+                      <Button
+                        type="button"
+                        variant="ghost-destructive"
+                        size="sm"
+                        onClick={clearIcon}
+                        disabled={iconBusy}
+                      >
+                        <TrashIcon aria-hidden />
+                        {t.removeIcon}
+                      </Button>
+                    )}
+                  </div>
+                  <div className="ml-auto flex items-center gap-2">
+                    <input
+                      id="workgroup-background"
+                      type="color"
+                      value={colour || "#f5f5f5"}
+                      onChange={(event) => setColour(event.target.value)}
+                      className="size-8 cursor-pointer rounded-lg border border-input bg-transparent p-0.5"
+                      aria-label={t.background}
+                    />
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={() => setColour("")}
+                      disabled={!colour}
+                    >
+                      {t.resetBackground}
+                    </Button>
+                  </div>
                 </div>
-              </div>
-              <input
-                ref={iconInput}
-                type="file"
-                accept="image/*"
-                className="sr-only"
-                aria-label={t.chooseIcon}
-                onChange={(event) => {
-                  const file = event.target.files?.[0];
-                  if (file) void chooseIcon(file);
-                }}
-              />
-              <FieldDescription>{t.iconHint}</FieldDescription>
-              {iconFailed && <p className="text-meta text-destructive">{t.iconFailed}</p>}
-            </Field>
-            <Field>
-              <FieldLabel htmlFor="workgroup-background">{t.background}</FieldLabel>
-              <div className="flex flex-wrap items-center gap-2">
                 <input
-                  id="workgroup-background"
-                  type="color"
-                  value={colour || "#f5f5f5"}
-                  onChange={(event) => setColour(event.target.value)}
-                  className="size-8 cursor-pointer rounded-lg border border-input bg-transparent p-0.5"
-                  aria-label={t.background}
+                  ref={iconInput}
+                  type="file"
+                  accept="image/*"
+                  className="sr-only"
+                  aria-label={t.chooseIcon}
+                  onChange={(event) => {
+                    const file = event.target.files?.[0];
+                    if (file) void chooseIcon(file);
+                  }}
                 />
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={() => setColour("")}
-                  disabled={!colour}
-                >
-                  {t.resetBackground}
-                </Button>
+                {iconFailed && <p className="text-meta text-destructive">{t.iconFailed}</p>}
+              </Field>
+            </FieldSet>
+
+            <Separator />
+
+            <FieldSet>
+              <FieldLegend>{t.intro}</FieldLegend>
+              <Textarea
+                id="workgroup-intro"
+                variant="fixed"
+                value={intro}
+                onChange={(event) => {
+                  setIntro(event.target.value);
+                  setTemplateNotice(null);
+                }}
+                rows={4}
+                maxLength={MAX_INTRO}
+                placeholder={t.introPlaceholder}
+                aria-label={t.intro}
+              />
+              <div className="flex min-h-7 items-center gap-2">
+                {templates === null ? null : templates.length > 0 ? (
+                  <Select
+                    items={templateItems}
+                    value={templatePick}
+                    onValueChange={(next) => {
+                      if (next) appendTemplate(String(next));
+                    }}
+                  >
+                    <SelectTrigger
+                      size="sm"
+                      className="min-w-0"
+                      aria-label={t.introFromTemplate}
+                    >
+                      <span className="truncate">{t.introFromTemplate}</span>
+                    </SelectTrigger>
+                    <SelectContent>
+                      {templateItems.map((item) => (
+                        <SelectItem key={item.value} value={item.value}>
+                          {item.label}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                ) : (
+                  <span className="text-meta text-muted-foreground">{t.introNoTemplates}</span>
+                )}
+                <span className="ml-auto shrink-0 text-meta text-muted-foreground tabular-nums">
+                  {t.introCount(intro.length, MAX_INTRO)}
+                </span>
               </div>
-              <FieldDescription>{t.backgroundHint}</FieldDescription>
-            </Field>
-            <Field>
-              <FieldLabel>
+              <FieldDescription>{t.introHint}</FieldDescription>
+              {templateNotice && (
+                <p role="alert" className="text-meta text-destructive">
+                  {templateNotice}
+                </p>
+              )}
+            </FieldSet>
+
+            <Separator />
+
+            <FieldSet>
+              <FieldLegend className="flex items-baseline gap-2">
                 {t.fieldMembers}
-                <span className="ml-2 font-normal text-muted-foreground">
+                <span className="font-normal text-muted-foreground">
                   {t.membersPicked(chosen.length, MOST)}
                 </span>
-              </FieldLabel>
+              </FieldLegend>
               <MemberPicker
                 characters={characters ?? []}
                 chosen={chosen}
                 onChange={setChosen}
+                className="max-h-56"
               />
               <FieldDescription>{t.membersHint}</FieldDescription>
-            </Field>
-            <Field orientation="horizontal">
-              <FieldContent>
-                <FieldLabel htmlFor="workgroup-auto">{t.auto}</FieldLabel>
-                <FieldDescription>{t.autoHint}</FieldDescription>
-              </FieldContent>
-              <Switch id="workgroup-auto" checked={auto} onCheckedChange={setAuto} />
-            </Field>
-            <div className="grid grid-cols-2 gap-3">
-              <Field>
-                <FieldLabel htmlFor="workgroup-interval">{t.interval}</FieldLabel>
-                <div className="flex items-center gap-2">
-                  <Input
-                    id="workgroup-interval"
-                    type="number"
-                    inputMode="numeric"
-                    min={5}
-                    max={120}
-                    value={intervalS}
-                    onChange={(event) => setIntervalS(event.target.value)}
-                  />
-                  <span className="shrink-0 text-meta text-muted-foreground">
-                    {t.intervalUnit}
-                  </span>
-                </div>
-                <FieldDescription>{t.intervalHint}</FieldDescription>
+            </FieldSet>
+
+            <Separator />
+
+            <FieldSet>
+              <FieldLegend>{t.auto}</FieldLegend>
+              <Field orientation="horizontal">
+                <FieldContent>
+                  <FieldDescription>{t.autoHint}</FieldDescription>
+                </FieldContent>
+                <Switch
+                  id="workgroup-auto"
+                  checked={auto}
+                  onCheckedChange={setAuto}
+                  aria-label={t.auto}
+                />
               </Field>
-              <Field>
-                <FieldLabel htmlFor="workgroup-max-lines">{t.maxLines}</FieldLabel>
-                <div className="flex items-center gap-2">
-                  <Input
-                    id="workgroup-max-lines"
-                    type="number"
-                    inputMode="numeric"
-                    min={4}
-                    max={40}
-                    value={maxLines}
-                    onChange={(event) => setMaxLines(event.target.value)}
-                  />
-                  <span className="shrink-0 text-meta text-muted-foreground">
-                    {t.maxLinesUnit}
-                  </span>
-                </div>
-                <FieldDescription>{t.maxLinesHint}</FieldDescription>
-              </Field>
-            </div>
-          </FieldGroup>
-          {failed && (
-            <p role="alert" className="text-meta text-destructive">
-              {failed}
-            </p>
-          )}
+              <div className="grid grid-cols-2 gap-3">
+                <Field>
+                  <FieldLabel htmlFor="workgroup-interval">{t.interval}</FieldLabel>
+                  <div className="flex items-center gap-2">
+                    <Input
+                      id="workgroup-interval"
+                      type="number"
+                      inputMode="numeric"
+                      min={5}
+                      max={120}
+                      value={intervalS}
+                      onChange={(event) => setIntervalS(event.target.value)}
+                    />
+                    <span className="shrink-0 text-meta text-muted-foreground">
+                      {t.intervalUnit}
+                    </span>
+                  </div>
+                  <FieldDescription>{t.intervalHint}</FieldDescription>
+                </Field>
+                <Field>
+                  <FieldLabel htmlFor="workgroup-max-lines">{t.maxLines}</FieldLabel>
+                  <div className="flex items-center gap-2">
+                    <Input
+                      id="workgroup-max-lines"
+                      type="number"
+                      inputMode="numeric"
+                      min={4}
+                      max={40}
+                      value={maxLines}
+                      onChange={(event) => setMaxLines(event.target.value)}
+                    />
+                    <span className="shrink-0 text-meta text-muted-foreground">
+                      {t.maxLinesUnit}
+                    </span>
+                  </div>
+                  <FieldDescription>{t.maxLinesHint}</FieldDescription>
+                </Field>
+              </div>
+            </FieldSet>
+
+            {failed && (
+              <p role="alert" className="text-meta text-destructive">
+                {failed}
+              </p>
+            )}
+          </div>
+
           <DialogFooter className="sm:justify-between">
             <Button
               variant="ghost-destructive"

@@ -10,13 +10,15 @@ export function MemberPicker({
   characters,
   chosen,
   onChange,
+  className,
 }: {
   characters: Character[];
   chosen: string[];
   onChange: (ids: string[]) => void;
+  className?: string;
 }) {
   return (
-    <div className="grid max-h-72 grid-cols-2 gap-2 overflow-y-auto py-1 sm:grid-cols-3">
+    <div className={cn("grid max-h-72 grid-cols-2 gap-2 overflow-y-auto py-1 sm:grid-cols-3", className)}>
       {characters.map((character) => {
         const picked = chosen.includes(character.id);
         return (

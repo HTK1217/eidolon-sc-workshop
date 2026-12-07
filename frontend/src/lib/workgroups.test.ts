@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  appendIntroTemplate,
+  MAX_INTRO,
   memoriesOf,
   memorySessions,
   previewText,
@@ -73,6 +75,24 @@ function memory(overrides: Partial<WorkgroupMemory>): WorkgroupMemory {
     ...overrides,
   };
 }
+
+describe("从工作模板填入群介绍", () => {
+  const template = { name: "录音", note: "收录时间" };
+
+  it("追加到末尾，不覆盖手写内容", () => {
+    expect(appendIntroTemplate("", template)).toBe("录音：收录时间");
+    expect(appendIntroTemplate("手写的开头", template)).toBe(
+      "手写的开头\n录音：收录时间",
+    );
+  });
+
+  it("超过 500 字时不追加", () => {
+    const line = "录音：收录时间";
+    const exact = "字".repeat(MAX_INTRO - line.length - 1);
+    expect(appendIntroTemplate(exact, template)).toHaveLength(MAX_INTRO);
+    expect(appendIntroTemplate(`${exact}字`, template)).toBeNull();
+  });
+});
 
 describe("群记忆按主人和会话筛选", () => {
   const memories = [

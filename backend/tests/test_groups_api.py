@@ -44,6 +44,7 @@ async def test_groups_api_smoke(make_client: ClientFactory) -> None:
     assert group["max_lines"] == 12
     assert group["auto_on"] is False
     assert group["background_color"] is None
+    assert group["intro"] == ""
     assert group["icon_url"] is None
     assert group["messages"] == []
 
@@ -108,6 +109,24 @@ async def test_groups_api_smoke(make_client: ClientFactory) -> None:
     assert bad_colour.status_code == 400, bad_colour.text
     plain = await client.patch(f"/api/groups/{group_id}", json={"background_color": ""})
     assert plain.json()["background_color"] is None
+
+    # 群介绍：首尾空白去掉，最多 500 字，清空回空串。
+    intro = "这是关于 2 月 3 日录音工作的群。"
+    described = await client.patch(
+        f"/api/groups/{group_id}", json={"intro": f"  {intro}  "}
+    )
+    assert described.status_code == 200, described.text
+    assert described.json()["intro"] == intro
+    assert (await client.get(f"/api/groups/{group_id}")).json()["intro"] == intro
+    listed_after = (await client.get("/api/groups")).json()
+    assert next(g for g in listed_after if g["id"] == group_id)["intro"] == intro
+    too_long = await client.patch(
+        f"/api/groups/{group_id}", json={"intro": "字" * 501}
+    )
+    assert too_long.status_code == 400, too_long.text
+    cleared = await client.patch(f"/api/groups/{group_id}", json={"intro": "   "})
+    assert cleared.status_code == 200, cleared.text
+    assert cleared.json()["intro"] == ""
 
     # 群图标：上传一张 PNG，读得到；别的制作人读不到；再删掉。
     icon = a_png()

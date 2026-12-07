@@ -37,6 +37,8 @@ export type WorkgroupSummary = {
   created_at: string;
   /** Each group's own chat wallpaper colour, `#rrggbb`; null for the neutral default. */
   background_color: string | null;
+  /** The producer's own introduction to this group; empty when not written. */
+  intro: string;
   /** The group's own icon; null to show its members' avatars instead. */
   icon_url: string | null;
   members: WorkgroupMember[];
@@ -105,7 +107,26 @@ export type WorkgroupChanges = {
   max_lines?: number;
   /** `""` goes back to the default; a colour must be `#rrggbb`. */
   background_color?: string | null;
+  /** The producer's introduction, stripped by the backend; at most 500 characters. */
+  intro?: string;
 };
+
+/** How long a group's introduction may be, as the backend enforces it. */
+export const MAX_INTRO = 500;
+
+/**
+ * The introduction with a work template appended on its own line, `name：note`, or null when
+ * the result would be longer than `MAX_INTRO` (nothing is changed then).
+ */
+export function appendIntroTemplate(
+  intro: string,
+  template: { name: string; note: string },
+): string | null {
+  const line = `${template.name}：${template.note}`;
+  const base = intro.trim();
+  const appended = base === "" ? line : `${base}\n${line}`;
+  return appended.length > MAX_INTRO ? null : appended;
+}
 
 export async function listWorkgroups(): Promise<WorkgroupSummary[]> {
   return json(await api("/api/groups"));
