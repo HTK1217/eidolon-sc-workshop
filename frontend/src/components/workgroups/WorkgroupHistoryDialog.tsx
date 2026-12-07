@@ -22,6 +22,7 @@ import { toFailure, type Failure } from "@/lib/failure";
 import { formatTimestamp } from "@/lib/timestamp";
 import { cn } from "@/lib/utils";
 import {
+  conversationPreview,
   getWorkgroupConversation,
   listWorkgroupConversations,
   renameWorkgroupConversation,
@@ -246,9 +247,7 @@ export function WorkgroupHistoryDialog({
                         </span>
                         <span className="flex w-full items-baseline gap-2 text-preview text-muted-foreground">
                           <span className="min-w-0 flex-1 truncate">
-                            {session.last_message
-                              ? `${session.last_message.zh || session.last_message.text}`
-                              : ""}
+                            {conversationPreview(session.last_message)}
                           </span>
                           <span className="shrink-0 text-meta tabular-nums">
                             {session.current ? t.historyCurrent : t.historyMessages(session.message_count)}

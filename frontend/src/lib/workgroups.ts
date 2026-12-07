@@ -1,6 +1,7 @@
 // 工作群（阶段 3）：群列表、建群、群详情、改设置（名字、成员、自动对话、间隔、每话题上限）、
 // 用户发言和解散。数据和一对一的对话完全分开，走 /api/groups。
 
+import { copy } from "@/i18n";
 import { api, json } from "@/lib/api";
 
 /** 群列表该重读了：群里多了一句、改了名或者解散了。列表栏监听它，不用等下一次轮询。 */
@@ -25,6 +26,8 @@ export type WorkgroupMessage = {
   /** Which topic this line belongs to; a new topic starts when the user speaks or auto talk starts. */
   topic_no: number;
   created_at: string;
+  /** The producer's scene description rather than something he said. */
+  narration: boolean;
 };
 
 /** A group as the left list shows it. */
@@ -71,7 +74,12 @@ export type WorkgroupConversation = {
   current: boolean;
   message_count: number;
   first_user_text: string | null;
-  last_message: { speaker: string; text: string; zh: string } | null;
+  last_message: {
+    speaker: string;
+    text: string;
+    zh: string;
+    narration: boolean;
+  } | null;
 };
 
 /** One past conversation with all its lines. */
@@ -166,12 +174,13 @@ export async function updateWorkgroup(
 export async function sayInWorkgroup(
   groupId: string,
   text: string,
+  narration = false,
 ): Promise<WorkgroupDetail> {
   return json(
     await api(`/api/groups/${encodeURIComponent(groupId)}/messages`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ text }),
+      body: JSON.stringify({ text, narration }),
     }),
   );
 }
@@ -282,8 +291,18 @@ export function topicLineCount(group: Pick<WorkgroupDetail, "messages" | "topic_
 /** The last line as the list shows it: her subtitle if she has one, else her words. */
 export function previewText(message: WorkgroupMessage | null): string {
   if (!message) return "";
+  if (message.narration) return `${copy.workgroups.narrationPrefix}${message.text}`;
   if (message.speaker === "user") return `你：${message.text}`;
   return `${message.name}：${message.zh || message.text}`;
+}
+
+/** The last line of a history row, where only its text is shown, or a narration's prefix. */
+export function conversationPreview(
+  message: WorkgroupConversation["last_message"],
+): string {
+  if (!message) return "";
+  if (message.narration) return `${copy.workgroups.narrationPrefix}${message.text}`;
+  return message.zh || message.text;
 }
 
 /**

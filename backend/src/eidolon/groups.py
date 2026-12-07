@@ -170,6 +170,7 @@ CREATE TABLE IF NOT EXISTS group_messages (
     text TEXT NOT NULL,
     zh TEXT NOT NULL DEFAULT '',
     session_id TEXT,
+    narration INTEGER NOT NULL DEFAULT 0,
     created_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS group_messages_by_group ON group_messages (group_id, id);
@@ -211,6 +212,7 @@ class Line:
     zh: str
     topic_no: int
     created_at: str
+    narration: bool = False
 
 
 @dataclass(frozen=True)
@@ -278,8 +280,9 @@ class Groups:
         for chat in chats:
             members = _members(db, chat.id, self._characters)
             preview = db.execute(
-                "SELECT id, speaker, text, zh, topic_no, created_at FROM group_messages"
-                " WHERE group_id = ? AND session_id = ? ORDER BY id DESC LIMIT 1",
+                "SELECT id, speaker, text, zh, topic_no, created_at, narration"
+                " FROM group_messages WHERE group_id = ? AND session_id = ?"
+                " ORDER BY id DESC LIMIT 1",
                 (chat.id, chat.session_id),
             ).fetchone()
             last = _line(preview, self._characters) if preview is not None else None
@@ -322,8 +325,8 @@ class Groups:
     def _shown(self, db: sqlite3.Connection, chat: Chat) -> dict:
         members = _members(db, chat.id, self._characters)
         rows = db.execute(
-            "SELECT id, speaker, text, zh, topic_no, created_at FROM group_messages"
-            " WHERE group_id = ? AND session_id = ? ORDER BY id",
+            "SELECT id, speaker, text, zh, topic_no, created_at, narration"
+            " FROM group_messages WHERE group_id = ? AND session_id = ? ORDER BY id",
             (chat.id, chat.session_id),
         ).fetchall()
         lines = [_line(row, self._characters) for row in rows]
@@ -599,6 +602,8 @@ class Groups:
             " (SELECT text FROM group_messages m WHERE m.session_id = s.id"
             "  ORDER BY m.id DESC LIMIT 1),"
             " (SELECT zh FROM group_messages m WHERE m.session_id = s.id"
+            "  ORDER BY m.id DESC LIMIT 1),"
+            " (SELECT narration FROM group_messages m WHERE m.session_id = s.id"
             "  ORDER BY m.id DESC LIMIT 1)"
             " FROM group_sessions s WHERE s.group_id = ? ORDER BY s.created_at DESC, s.rowid DESC",
             (USER_SPEAKER, group_id),
@@ -612,7 +617,10 @@ class Groups:
                 "message_count": row[3],
                 "first_user_text": row[4],
                 "last_message": (
-                    {"speaker": row[5], "text": row[6], "zh": row[7] or ""}
+                    {
+                        "speaker": row[5], "text": row[6], "zh": row[7] or "",
+                        "narration": bool(row[8]),
+                    }
                     if row[5] is not None else None
                 ),
             }
@@ -637,8 +645,8 @@ class Groups:
         if kept is None:
             return None
         rows = db.execute(
-            "SELECT id, speaker, text, zh, topic_no, created_at FROM group_messages"
-            " WHERE group_id = ? AND session_id = ? ORDER BY id",
+            "SELECT id, speaker, text, zh, topic_no, created_at, narration"
+            " FROM group_messages WHERE group_id = ? AND session_id = ? ORDER BY id",
             (group_id, session_id),
         ).fetchall()
         return {
@@ -721,7 +729,9 @@ class Groups:
 
     # ---- the user's line ---------------------------------------------------------------
 
-    async def say(self, user_id: str, group_id: str, text: str) -> dict | None:
+    async def say(
+        self, user_id: str, group_id: str, text: str, narration: bool = False
+    ) -> dict | None:
         """The user says a line in the group; 1–2 members answer it once each, then it
         stops. Returns the group as it is now, or None when it is not the user's."""
         text = text.strip()
@@ -739,7 +749,8 @@ class Groups:
                 return None
             now = self._clock()
             await self._db.write(
-                _add_user_line, user_id, group_id, chat.session_id, text, now, chat.auto_on
+                _add_user_line, user_id, group_id, chat.session_id, text, now, chat.auto_on,
+                narration,
             )
             chat = await self._db.read(self._chat, user_id, group_id)
             if chat is None:
@@ -777,6 +788,7 @@ class Groups:
             created_at=state["created_at"], intro=state["intro"],
         )
         lines = state["messages"]
+        narration = _narration_scene(lines)
         members = await self._available(user_id, state["members"])
         if not members:
             return
@@ -786,7 +798,9 @@ class Groups:
         chosen = _turn_speakers(members, scores, lines)
         spoken: list[dict] = []
         for member in chosen:
-            line = await self._speak(user_id, chat, member, lines, latest, roster)
+            line = await self._speak(
+                user_id, chat, member, lines, latest, roster, narration=narration
+            )
             if line is None:
                 continue
             await self._db.write(
@@ -800,7 +814,8 @@ class Groups:
             }
             lines = [*lines, said]
             spoken.append(said)
-        if spoken and self._group_memories is not None:
+        # A narration is scene-setting, not something the producer told them.
+        if spoken and self._group_memories is not None and not narration:
             owner = self._characters.get(spoken[0]["speaker"])
             if owner is not None:
                 self._group_memories.write_down(
@@ -909,7 +924,10 @@ class Groups:
                 await self._stop_auto(group_id, "no_one")
                 return False
             roster = [entry["name"] for entry in state["members"]]
-            line = await self._speak(chat.user_id, chat, speaker, lines, latest, roster)
+            line = await self._speak(
+                chat.user_id, chat, speaker, lines, latest, roster,
+                narration=_narration_scene(lines),
+            )
             if line is None:
                 await self._schedule(chat, self._clock())
                 return False
@@ -965,9 +983,12 @@ class Groups:
         lines: Sequence[dict],
         latest: str,
         roster: Sequence[str],
+        narration: bool | None = None,
     ) -> tuple[str, str] | None:
         """One line of `member`'s in `chat`, or None when the model gave nothing readable."""
         character = member.character
+        if narration is None:
+            narration = _narration_scene(lines)
         profile = await self._db.read(_profile, user_id)
         timezone = effective_timezone(profile, None)
         now = self._clock()
@@ -1010,18 +1031,39 @@ class Groups:
             "以你自己的设定为准，不要为了迎合它改变说话方式。"
             if chat.intro else None
         )
+        if narration and intro is not None:
+            intro += (
+                "\n群介绍里提到的制作人，这一轮不在场，除非旁白明确写到他。"
+            )
+        narration_note = (
+            "# 旁白\n"
+            "最近一条是旁白，不是制作人说的话。制作人不在这个场景里，"
+            "除非旁白明确写到他。\n"
+            "按旁白描述的场景继续，和其他成员自然互动；不要回应旁白，"
+            "不要称呼制作人，也不要提到他在旁边。"
+            if narration else None
+        )
+        presence = (
+            f"群里有{everyone}。这一轮制作人不在场。"
+            if narration else f"群里有{everyone}，还有制作人。"
+        )
+        address = (
+            "不要对旁白说话，也不要称呼制作人。"
+            if narration else "制作人说话时，用「制作人」称呼他。"
+        )
         system = "\n\n".join(
             [
                 *always_known(character, world_prompt),
                 "# 工作群",
                 f"你们在一个工作群里聊天，群名是「{chat.name}」。"
-                f"群里有{everyone}，还有制作人。这不是一对一聊天：群里还有别人，"
+                f"{presence}这不是一对一聊天：群里还有别人，"
                 "你也看得到她们刚才说的话。",
                 "一次只说一到两句，短、口语，像在群里随口接一句。"
                 "可以回应别人刚才说的，也可以顺着话题补一句，但不要复述别人刚说过的，"
                 "不要替别人说话，不要旁白或描写动作，不要每句都问问题。"
-                "制作人说话时，用「制作人」称呼他。",
+                f"{address}",
                 *([intro] if intro is not None else []),
+                *([narration_note] if narration_note is not None else []),
                 producer_prompt(profile),
                 now_prompt(profile, now, timezone, "typing", tier_prompt(member.status)),
                 *_her_schedule_lines(schedule),
@@ -1147,6 +1189,10 @@ def _open(db: sqlite3.Connection) -> None:
     message_columns = {row[1] for row in db.execute("PRAGMA table_info(group_messages)")}
     if "session_id" not in message_columns:
         db.execute("ALTER TABLE group_messages ADD COLUMN session_id TEXT")
+    if "narration" not in message_columns:
+        db.execute(
+            "ALTER TABLE group_messages ADD COLUMN narration INTEGER NOT NULL DEFAULT 0"
+        )
     session_columns = {row[1] for row in db.execute("PRAGMA table_info(group_sessions)")}
     if "title" not in session_columns:
         db.execute("ALTER TABLE group_sessions ADD COLUMN title TEXT")
@@ -1270,6 +1316,7 @@ def _line(row: Sequence, characters: dict[str, Character]) -> Line:
         zh=row[3] or "",
         topic_no=int(row[4]),
         created_at=row[5],
+        narration=bool(row[6]),
     )
 
 
@@ -1281,6 +1328,7 @@ def _add_user_line(
     text: str,
     now: datetime,
     auto_on: bool,
+    narration: bool,
 ) -> None:
     """Start a new topic with the user's line; the automatic talk, when on, goes on with
     it after the interval."""
@@ -1298,9 +1346,12 @@ def _add_user_line(
     )
     db.execute(
         "INSERT INTO group_messages"
-        " (group_id, user_id, topic_no, speaker, text, zh, session_id, created_at)"
-        " VALUES (?, ?, ?, ?, ?, '', ?, ?)",
-        (group_id, user_id, topic_no, USER_SPEAKER, text, session_id, now.isoformat()),
+        " (group_id, user_id, topic_no, speaker, text, zh, session_id, narration, created_at)"
+        " VALUES (?, ?, ?, ?, ?, '', ?, ?, ?)",
+        (
+            group_id, user_id, topic_no, USER_SPEAKER, text, session_id,
+            1 if narration else 0, now.isoformat(),
+        ),
     )
 
 
@@ -1317,8 +1368,8 @@ def _add_line(
 ) -> None:
     db.execute(
         "INSERT INTO group_messages"
-        " (group_id, user_id, topic_no, speaker, text, zh, session_id, created_at)"
-        " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        " (group_id, user_id, topic_no, speaker, text, zh, session_id, narration, created_at)"
+        " VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?)",
         (group_id, user_id, topic_no, speaker, text, zh, session_id, now.isoformat()),
     )
     db.execute(
@@ -1418,8 +1469,21 @@ def _same_speaker_run(lines: Sequence[dict]) -> list[str]:
     return list(reversed(run))
 
 
+def _narration_scene(lines: Sequence[dict]) -> bool:
+    """Whether this conversation is in a narration scene: the latest user line is one,
+    until the producer says an ordinary line again. A new conversation starts without
+    one, and automatic lines do not end it."""
+    for line in reversed(lines):
+        if line["speaker"] == USER_SPEAKER:
+            return bool(line.get("narration"))
+    return False
+
+
 def _line_in_prompt(line: dict) -> str:
-    """One line of the group as the model reads it: her Japanese, the user's own words."""
+    """One line of the group as the model reads it: her Japanese, the user's own words, or
+    the producer's scene description when the user's line is a narration."""
+    if line["speaker"] == USER_SPEAKER and line.get("narration"):
+        return f"旁白：{line['text']}"
     return f"{line['name']}：{line['text']}"
 
 
