@@ -495,7 +495,7 @@ def build(
     )
     groups = Groups(
         database, clock, characters, config, notebook, bulletin, affinities, world,
-        group_memories=group_memories, memories=memories,
+        group_memories=group_memories, memories=memories, schedules=schedules,
     )
     admissions = Admissions(
         usage, activity, own_keys, cooldown_until=affinities.cooldown_until
