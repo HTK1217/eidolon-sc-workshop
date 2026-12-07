@@ -1,5 +1,6 @@
 """工作群的旁白：存读、场景提示词、不写群记忆，自动对话也保持旁白场景。"""
 
+import asyncio
 from datetime import timedelta
 
 from eidolon.groups import _line_in_prompt, _narration_scene
@@ -13,10 +14,10 @@ NARRATION = "录音室里，ルカ靠在墙边，日花在调麦克风。"
 async def test_a_narration_is_kept_read_back_and_previewed(
     make_client: ClientFactory,
 ) -> None:
+    gate = asyncio.Event()
     llm = FakeLLM(
-        ["<ja>えっ。</ja><zh>诶。</zh>"],
-        ["<ja>そうだね。</ja><zh>是呢。</zh>"],
-        delay=0.5,
+        [gate, "<ja>えっ。</ja><zh>诶。</zh>"],
+        [gate, "<ja>そうだね。</ja><zh>是呢。</zh>"],
     )
     client = make_client(llm)
     group = await make_group(client)
@@ -37,6 +38,7 @@ async def test_a_narration_is_kept_read_back_and_previewed(
     conversation = (await client.get(f"/api/groups/{group['id']}/conversations")).json()[0]
     assert conversation["last_message"]["narration"] is True
 
+    gate.set()
     detail = await wait_done(client, group["id"])
     assert detail["messages"][0]["narration"] is True
     assert all(not message["narration"] for message in detail["messages"][1:])
@@ -102,7 +104,8 @@ async def test_a_narration_does_not_write_group_memories(
     make_client: ClientFactory,
 ) -> None:
     background = FakeBackgroundLLM(
-        '{"memories": [{"text": "制作人养了一只叫小白的猫", "supersedes": []}]}'
+        '{"memories": [{"text": "制作人养了一只叫小白的猫", "supersedes": []}]}',
+        '{"memories": [{"text": "制作人养了一只叫小白的猫", "supersedes": []}]}',
     )
     llm = FakeLLM(
         ["<ja>えっ。</ja><zh>诶。</zh>"],
