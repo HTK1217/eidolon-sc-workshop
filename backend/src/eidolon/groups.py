@@ -51,6 +51,7 @@ from eidolon.producer import (
     producer_prompt,
 )
 from eidolon.reply_format import ReplyParser
+from eidolon.schedule import HerSchedule, Schedules, remaining_this_week, under_way_lines
 from eidolon.store import read_profile
 from eidolon.today import always_known
 from eidolon.world import World
@@ -236,6 +237,7 @@ class Groups:
         world: World | None = None,
         group_memories: GroupMemories | None = None,
         memories: Memories | None = None,
+        schedules: Schedules | None = None,
     ) -> None:
         self._db = db
         self._clock = clock
@@ -247,6 +249,7 @@ class Groups:
         self._world = world
         self._group_memories = group_memories
         self._memories = memories
+        self._schedules = schedules
         self._busy: set[str] = set()
         """Groups answering or talking on their own right now."""
         self._tasks: dict[str, asyncio.Task[None]] = {}
@@ -993,6 +996,10 @@ class Groups:
             await self._memories.for_group(user_id, character.id, mentioned, timezone)
             if self._memories is not None else None
         )
+        schedule = (
+            await self._schedules.hers(user_id, character.id, timezone)
+            if self._schedules is not None else None
+        )
         everyone = "、".join([name for name in roster if name])
         intro = (
             f"# 这个群\n{chat.intro}\n"
@@ -1017,6 +1024,7 @@ class Groups:
                 *([intro] if intro is not None else []),
                 producer_prompt(profile),
                 now_prompt(profile, now, timezone, "typing", tier_prompt(member.status)),
+                *_her_schedule_lines(schedule),
                 *notes_lines(notes),
                 *bulletin_lines(board),
                 *remembered,
@@ -1413,6 +1421,28 @@ def _same_speaker_run(lines: Sequence[dict]) -> list[str]:
 def _line_in_prompt(line: dict) -> str:
     """One line of the group as the model reads it: her Japanese, the user's own words."""
     return f"{line['name']}：{line['text']}"
+
+
+def _her_schedule_lines(schedule: HerSchedule | None) -> list[str]:
+    """What she is told of her own schedule in a group: the job under way now and how many
+    of this week's jobs are still to come. Nothing when she has neither, so a member without
+    plans in this week reads no schedule section at all."""
+    if schedule is None:
+        return []
+    under_way = under_way_lines(schedule)
+    remaining = remaining_this_week(schedule)
+    if not under_way and remaining == 0:
+        return []
+    return [
+        "# 你的日程",
+        *(under_way or ["现在没有正在进行的工作。"]),
+        (
+            f"这周你还有 {remaining} 项安排。"
+            if remaining else "这周没有别的安排了。"
+        ),
+        "这是制作人给你排的，你知道自己的安排；聊到的时候自然接，不用主动逐条汇报。"
+        "别人的安排你不清楚。",
+    ]
 
 
 # ---- small helpers -----------------------------------------------------------------------

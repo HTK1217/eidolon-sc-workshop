@@ -492,6 +492,18 @@ def under_way_lines(schedule: HerSchedule) -> list[str]:
     ]
 
 
+def remaining_this_week(schedule: HerSchedule) -> int:
+    """How many of `schedule`'s jobs this week are still to come: not done, and not the one
+    under way now. The job under way is told apart, and next week's jobs are not this week's."""
+    return sum(
+        1
+        for her in schedule.jobs
+        if her.week == schedule.this_week
+        and not schedule.done(her)
+        and not _under_way(schedule, her)
+    )
+
+
 def _under_way(schedule: HerSchedule, her: HerJob) -> bool:
     return any(
         schedule.time_of(her.week, her.day, s) == "now"
@@ -699,7 +711,7 @@ class Schedules:
     async def move(
         self, user_id: str, week: date, job_id: str, day: int, slot: int,
         device_timezone: str | None,
-    ) -> Placement:
+    ) -> Placement | None:
         """Move a placement still to come to the slot of `day`, where it fits and no other
         job is. Raises PlacementLocked once any of it has begun or the cell cannot take it,
         and ScheduleClosed while schedules are off."""
@@ -874,10 +886,12 @@ class Schedules:
             elif p.job_id in saved_ids:
                 why = ALREADY_SAVED
             else:
+                assert job is not None
+                character_id = job.character_id
                 why = why_not(
                     job, p.day, p.slot,
                     lambda day, slot: time_of(local, this_week, week, day, slot),
-                    lambda day, slot: (job.character_id, day, slot) in taken,
+                    lambda day, slot: (character_id, day, slot) in taken,
                 )
             if why is not None:
                 returned.append((p, why))
