@@ -37,7 +37,7 @@ from eidolon.characters import Character
 from eidolon.clock import Clock
 from eidolon.data_access import Database
 from eidolon.delivery_cues import without_cues
-from eidolon.group_memory import GroupMemories
+from eidolon.group_memory import GroupMemories, MAX_SEGMENT_LINES
 from eidolon.live_config import LiveConfig
 from eidolon.llm import ChatMessage
 from eidolon.memory import Memories
@@ -147,7 +147,8 @@ CREATE TABLE IF NOT EXISTS group_sessions (
     group_id TEXT NOT NULL REFERENCES group_chats(id) ON DELETE CASCADE,
     user_id TEXT NOT NULL REFERENCES users(id),
     created_at TEXT NOT NULL,
-    title TEXT
+    title TEXT,
+    memory_cursor INTEGER
 );
 CREATE INDEX IF NOT EXISTS group_sessions_by_group ON group_sessions (group_id, created_at);
 CREATE TABLE IF NOT EXISTS group_icons (
@@ -257,6 +258,10 @@ class Groups:
         self._tasks: dict[str, asyncio.Task[None]] = {}
         """Each group's automatic line under way, to cancel as it is dissolved."""
         self._ticking: asyncio.Task[None] | None = None
+        self._segment_locks: dict[str, asyncio.Lock] = {}
+        """One extraction at a time for each group."""
+        self._segment_tasks: set[asyncio.Task[None]] = set()
+        """Extractions started in the background, to finish or cancel when closing."""
         db.prepare(_open)
 
     # ---- what the pages read ---------------------------------------------------------
@@ -419,10 +424,15 @@ class Groups:
         colour = _clean_color(background_color) if background_color is not None else None
         cleaned_intro = _clean_intro(intro) if intro is not None else None
         now = self._clock()
-        return await self._db.write(
+        changed = await self._db.write(
             self._update, user_id, group_id, cleaned, chosen, auto_on, interval_s, max_lines,
             colour, reset_background, cleaned_intro, now,
         )
+        if changed and auto_on is False:
+            chat = await self._db.read(self._chat, user_id, group_id)
+            if chat is not None:
+                self._extract_in_background(user_id, group_id, chat.session_id)
+        return changed
 
     def _update(
         self,
@@ -512,7 +522,13 @@ class Groups:
 
     async def new_conversation(self, user_id: str, group_id: str) -> bool:
         """Start a new conversation in the group, the old one becoming history; the
-        automatic talk stops. False when the group is not the user's."""
+        automatic talk stops. False when the group is not the user's. The old conversation's
+        tail is extracted in the background before its cursor is left behind."""
+        chat = await self._db.read(self._chat, user_id, group_id)
+        # While a turn is still being written, its own extraction after the replies will
+        # cover the old conversation; flushing now would read a half-written segment.
+        if chat is not None and group_id not in self._busy:
+            self._extract_in_background(user_id, group_id, chat.session_id)
         return await self._db.write(self._new_conversation, user_id, group_id, self._clock())
 
     def _new_conversation(
@@ -791,12 +807,12 @@ class Groups:
         narration = _narration_scene(lines)
         members = await self._available(user_id, state["members"])
         if not members:
+            await self._extract_segment(user_id, chat.id, chat.session_id)
             return
         latest = lines[-1]["text"] if lines else ""
         roster = [entry["name"] for entry in state["members"]]
         scores, _ = await self._judged(members, lines, latest, ending=False, intro=chat.intro)
         chosen = _turn_speakers(members, scores, lines)
-        spoken: list[dict] = []
         for member in chosen:
             line = await self._speak(
                 user_id, chat, member, lines, latest, roster, narration=narration
@@ -813,16 +829,106 @@ class Groups:
                 "created_at": self._clock().isoformat(),
             }
             lines = [*lines, said]
-            spoken.append(said)
-        # A narration is scene-setting, not something the producer told them.
-        if spoken and self._group_memories is not None and not narration:
-            owner = self._characters.get(spoken[0]["speaker"])
-            if owner is not None:
-                self._group_memories.write_down(
-                    user_id, chat.id, chat.session_id, chat.name, chat.intro, owner,
-                    [member.character for member in members],
-                    lines[: -(len(spoken) + 1)], latest, spoken,
+        await self._extract_segment(user_id, chat.id, chat.session_id)
+
+    # ---- group memories, one segment at a time -----------------------------------------
+
+    async def _extract_segment(
+        self, user_id: str, group_id: str, session_id: str
+    ) -> None:
+        """Extract the memories of what is after this conversation's cursor, once, under the
+        group's lock. The cursor moves in the same transaction as the memories it wrote;
+        a failed model call leaves it where it was for the next boundary to retry."""
+        lock = self._segment_locks.setdefault(group_id, asyncio.Lock())
+        async with lock:
+            chat = await self._db.read(self._chat, user_id, group_id)
+            if chat is None:
+                return
+            segment = await self._db.read(self._segment, user_id, group_id, session_id)
+            if segment is None or not segment:
+                return
+            last_id = segment[-1].id
+            # Nothing was said by a member: only narration, or only the producer. Nothing
+            # to extract; still move past it so the next boundary starts after it.
+            if not any(line.speaker != USER_SPEAKER for line in segment):
+                await self._db.write(
+                    self._advance_cursor, user_id, group_id, session_id, last_id
                 )
+                return
+            producer_at = None
+            for index, line in enumerate(segment):
+                if line.speaker == USER_SPEAKER and not line.narration:
+                    producer_at = index
+            has_producer = producer_at is not None
+            owner = None
+            if producer_at is not None:
+                for line in segment[producer_at + 1:]:
+                    if line.speaker != USER_SPEAKER:
+                        owner = self._characters.get(line.speaker)
+                        break
+            if self._group_memories is None:
+                await self._db.write(
+                    self._advance_cursor, user_id, group_id, session_id, last_id
+                )
+                return
+            members = await self._db.read(_members, group_id, self._characters)
+            await self._group_memories.write_segment(
+                user_id, group_id, session_id, chat.name, chat.intro,
+                members, [asdict(line) for line in segment], owner, has_producer, last_id,
+            )
+
+    def _segment(
+        self, db: sqlite3.Connection, user_id: str, group_id: str, session_id: str
+    ) -> list[Line] | None:
+        row = db.execute(
+            "SELECT s.memory_cursor FROM group_sessions s"
+            " JOIN group_chats g ON g.id = s.group_id"
+            " WHERE s.id = ? AND s.group_id = ? AND g.user_id = ?",
+            (session_id, group_id, user_id),
+        ).fetchone()
+        if row is None:
+            return None
+        cursor = int(row[0] or 0)
+        rows = db.execute(
+            "SELECT id, speaker, text, zh, topic_no, created_at, narration"
+            " FROM group_messages WHERE group_id = ? AND session_id = ? AND id > ?"
+            " ORDER BY id LIMIT ?",
+            (group_id, session_id, cursor, MAX_SEGMENT_LINES),
+        ).fetchall()
+        return [_line(row, self._characters) for row in rows]
+
+    def _advance_cursor(
+        self,
+        db: sqlite3.Connection,
+        user_id: str,
+        group_id: str,
+        session_id: str,
+        last_id: int,
+    ) -> None:
+        db.execute(
+            "UPDATE group_sessions SET memory_cursor = ?"
+            " WHERE id = ? AND group_id = ? AND user_id = ?"
+            " AND (memory_cursor IS NULL OR memory_cursor < ?)",
+            (last_id, session_id, group_id, user_id, last_id),
+        )
+
+    def _extract_in_background(
+        self, user_id: str, group_id: str, session_id: str
+    ) -> None:
+        task = asyncio.create_task(self._extract_segment(user_id, group_id, session_id))
+        self._segment_tasks.add(task)
+
+        def done(task: asyncio.Task[None]) -> None:
+            self._segment_tasks.discard(task)
+            if not task.cancelled() and (error := task.exception()) is not None:
+                log.warning("extracting a group memory segment failed", exc_info=error)
+
+        task.add_done_callback(done)
+
+    async def _flush_group(self, group_id: str) -> None:
+        chat = await self._db.read(self._auto_chat, group_id)
+        if chat is not None:
+            await self._extract_segment(chat.user_id, group_id, chat.session_id)
 
     async def _available(self, user_id: str, members: Sequence[dict]) -> list[Member]:
         """The members who may speak now: those still configured, and not in a cooldown."""
@@ -965,6 +1071,7 @@ class Groups:
 
     async def _stop_auto(self, group_id: str, reason: str) -> None:
         await self._db.write(self._off, group_id, reason)
+        await self._flush_group(group_id)
 
     def _off(self, db: sqlite3.Connection, group_id: str, reason: str) -> None:
         db.execute(
@@ -1162,7 +1269,7 @@ class Groups:
 
     async def aclose(self) -> None:
         """Stop the automatic lines under way."""
-        tasks = [*self._tasks.values()]
+        tasks = [*self._tasks.values(), *self._segment_tasks]
         if self._ticking is not None:
             tasks.append(self._ticking)
         for task in tasks:
@@ -1196,6 +1303,8 @@ def _open(db: sqlite3.Connection) -> None:
     session_columns = {row[1] for row in db.execute("PRAGMA table_info(group_sessions)")}
     if "title" not in session_columns:
         db.execute("ALTER TABLE group_sessions ADD COLUMN title TEXT")
+    if "memory_cursor" not in session_columns:
+        db.execute("ALTER TABLE group_sessions ADD COLUMN memory_cursor INTEGER")
     # Every group made before conversations existed gets one holding its history.
     rows = db.execute(
         "SELECT id, user_id, created_at FROM group_chats WHERE current_session_id IS NULL"
