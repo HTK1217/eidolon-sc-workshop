@@ -146,6 +146,11 @@ export const zh = {
     dissolving: "正在解散…",
     back: "返回工作群",
     placeholder: "在群里说点什么",
+    narration: "旁白",
+    narrationLabel: "旁白",
+    narrationPlaceholder: "描述场景、动作，推进剧情……",
+    narrationHint: "旁白模式：制作人不在场景里",
+    narrationPrefix: "旁白：",
     send: "发送",
     /** 用户的话还在发给后端。 */
     sending: "正在发出…",

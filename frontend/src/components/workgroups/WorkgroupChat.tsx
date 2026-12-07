@@ -85,6 +85,7 @@ export function WorkgroupChat({
   const [memoryOpen, setMemoryOpen] = useState(false);
   const [askingNew, setAskingNew] = useState(false);
   const [newBusy, setNewBusy] = useState(false);
+  const [narrationOn, setNarrationOn] = useState(false);
   const [draft, setDraft] = useState("");
   const bottom = useRef<HTMLDivElement | null>(null);
 
@@ -106,6 +107,7 @@ export function WorkgroupChat({
   useEffect(() => {
     setGroup(null);
     setDraft("");
+    setNarrationOn(false);
     setSendFailed(false);
     load();
   }, [groupId, load]);
@@ -143,7 +145,7 @@ export function WorkgroupChat({
     if (!value || sending || group?.replying || !group) return;
     setSending(true);
     setSendFailed(false);
-    void sayInWorkgroup(groupId, value).then(
+    void sayInWorkgroup(groupId, value, narrationOn).then(
       (state) => {
         setGroup(state);
         setDraft("");
@@ -155,7 +157,7 @@ export function WorkgroupChat({
         setSending(false);
       },
     );
-  }, [draft, group, groupId, sending]);
+  }, [draft, group, groupId, narrationOn, sending]);
 
   const toggleAuto = useCallback(
     (on: boolean) => {
@@ -329,12 +331,24 @@ export function WorkgroupChat({
                 send();
               }
             }}
-            placeholder={t.placeholder}
-            aria-label={t.placeholder}
+            placeholder={narrationOn ? t.narrationPlaceholder : t.placeholder}
+            aria-label={narrationOn ? t.narrationPlaceholder : t.placeholder}
             disabled={!group || sending || group.replying}
             rows={1}
             className="max-h-32 min-h-9 flex-1 resize-none"
           />
+          <Button
+            type="button"
+            variant={narrationOn ? "secondary" : "ghost"}
+            size="sm"
+            aria-pressed={narrationOn}
+            aria-label={t.narration}
+            onClick={() => setNarrationOn((on) => !on)}
+            disabled={!group || sending || group.replying}
+            className="shrink-0"
+          >
+            {t.narration}
+          </Button>
           <Button
             onClick={send}
             disabled={!group || sending || group.replying || !draft.trim()}
@@ -343,11 +357,13 @@ export function WorkgroupChat({
             <SendIcon aria-hidden />
           </Button>
         </div>
-        {(sending || group?.replying) && (
+        {(sending || group?.replying) ? (
           <p className="mt-1 w-full text-meta text-muted-foreground">
             {sending ? t.sending : t.replying}
           </p>
-        )}
+        ) : narrationOn ? (
+          <p className="mt-1 w-full text-meta text-muted-foreground">{t.narrationHint}</p>
+        ) : null}
       </div>
 
       {group && (

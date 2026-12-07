@@ -3,10 +3,13 @@
 import { MarkedAvatar } from "@/components/app/MarkedAvatar";
 import { Bubble, BubbleContent } from "@/components/ui/bubble";
 import { Message, MessageContent, MessageHeader } from "@/components/ui/message";
+import { copy } from "@/i18n";
 import type { Character } from "@/lib/api";
 import type { WorkgroupMessage } from "@/lib/workgroups";
 import { Ja } from "@/theme/Ja";
 import { herVars } from "@/theme/herVars";
+
+const t = copy.workgroups;
 
 type LineGroup = { speaker: string; messages: WorkgroupMessage[] };
 
@@ -30,14 +33,47 @@ export function WorkgroupMessages({
 function lineGroups(messages: WorkgroupMessage[]): LineGroup[] {
   const groups: LineGroup[] = [];
   for (const message of messages) {
+    // A narration is a scene of its own: it never joins the producer's bubbles.
+    if (message.narration) {
+      groups.push({ speaker: message.speaker, messages: [message] });
+      continue;
+    }
     const last = groups.at(-1);
-    if (last?.speaker === message.speaker) last.messages.push(message);
-    else groups.push({ speaker: message.speaker, messages: [message] });
+    if (last?.speaker === message.speaker && !last.messages[0].narration) {
+      last.messages.push(message);
+    } else {
+      groups.push({ speaker: message.speaker, messages: [message] });
+    }
   }
   return groups;
 }
 
+/** A narration reads as a centred muted scene block, not the producer's bubble. */
+function NarrationBlock({ message }: { message: WorkgroupMessage }) {
+  return (
+    <div className="mt-2 flex w-full justify-center">
+      <div className="w-full max-w-[85%] rounded-lg bg-muted/40 px-3 py-2 text-center">
+        <p className="text-meta text-muted-foreground">
+          {t.narrationLabel} · {clock(message.created_at)}
+        </p>
+        <p className="whitespace-pre-wrap text-subtitle text-muted-foreground">
+          {message.text}
+        </p>
+      </div>
+    </div>
+  );
+}
+
 function LineGroup({ line, byId }: { line: LineGroup; byId: Map<string, Character> }) {
+  if (line.messages[0].narration) {
+    return (
+      <>
+        {line.messages.map((message) => (
+          <NarrationBlock key={message.id} message={message} />
+        ))}
+      </>
+    );
+  }
   const last = line.messages[line.messages.length - 1];
   const character = byId.get(line.speaker);
   const time = (

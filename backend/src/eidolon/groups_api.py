@@ -28,9 +28,10 @@ class GroupUpdate(BaseModel):
 
 
 class SayInput(BaseModel):
-    """What the user says in the group."""
+    """What the user says in the group, or a narration of the scene."""
 
     text: str
+    narration: bool = False
 
 
 class ConversationTitle(BaseModel):
@@ -214,7 +215,7 @@ def add_group_routes(app: FastAPI, backend: Backend) -> None:
     async def say(group_id: str, body: SayInput, user_id: UserId) -> dict:
         """The user says a line; one or two members answer it once each, then it stops."""
         try:
-            group = await groups.say(user_id, group_id, body.text)
+            group = await groups.say(user_id, group_id, body.text, body.narration)
         except GroupBusy as e:
             raise HTTPException(409, str(e)) from None
         except GroupError as e:

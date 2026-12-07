@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   appendIntroTemplate,
+  conversationPreview,
   MAX_INTRO,
   memoriesOf,
   memorySessions,
@@ -20,6 +21,7 @@ function line(overrides: Partial<WorkgroupMessage>): WorkgroupMessage {
     zh: "ほわ",
     topic_no: 1,
     created_at: "2026-12-02T10:00:00Z",
+    narration: false,
     ...overrides,
   };
 }
@@ -39,8 +41,28 @@ describe("工作群列表的最后一句", () => {
     );
   });
 
+  it("旁白写「旁白：」而不是「你：」", () => {
+    expect(
+      previewText(line({ speaker: "user", name: "你", text: "录音室里", narration: true })),
+    ).toBe("旁白：录音室里");
+  });
+
   it("还没有消息时是空的", () => {
     expect(previewText(null)).toBe("");
+  });
+});
+
+describe("历史对话的最后一句", () => {
+  it("旁白也写「旁白：」", () => {
+    expect(
+      conversationPreview({ speaker: "user", text: "录音室里", zh: "", narration: true }),
+    ).toBe("旁白：录音室里");
+  });
+
+  it("普通消息只显示内容", () => {
+    expect(
+      conversationPreview({ speaker: "mano", text: "ほわっ", zh: "ほわ", narration: false }),
+    ).toBe("ほわ");
   });
 });
 
