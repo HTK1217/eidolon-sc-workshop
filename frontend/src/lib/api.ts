@@ -1063,6 +1063,61 @@ export async function copyNotebook(
   return body.copied;
 }
 
+/** One line of a character's event book: the day it happened, and what happened. */
+export type CharacterEvent = {
+  id: string;
+  character_id: string;
+  /** The day it happened, `YYYY-MM-DD`, in the producer's time zone. */
+  occurred_on: string;
+  text: string;
+  source: "schedule" | "manual";
+  /** An automatic line the producer has changed. */
+  edited: boolean;
+};
+
+/** One character's event book, newest first. */
+export type EventBook = { character_id: string; events: CharacterEvent[] };
+
+/** One character's event book; each character has one of her own, out of the others' sight. */
+export async function getEvents(characterId: string): Promise<EventBook> {
+  return json(await api(`/api/events?character_id=${encodeURIComponent(characterId)}`));
+}
+
+/** Write a line of the producer's own for the character, on `occurredOn` (`YYYY-MM-DD`). */
+export async function addEvent(
+  characterId: string,
+  occurredOn: string,
+  text: string,
+): Promise<CharacterEvent> {
+  return json(
+    await api("/api/events", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ character_id: characterId, occurred_on: occurredOn, text }),
+    }),
+  );
+}
+
+/** Change one of the producer's lines; an automatic one is marked edited. */
+export async function editEvent(
+  eventId: string,
+  occurredOn: string,
+  text: string,
+): Promise<CharacterEvent> {
+  return json(
+    await api(`/api/events/${encodeURIComponent(eventId)}`, {
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ occurred_on: occurredOn, text }),
+    }),
+  );
+}
+
+/** Hide one of the producer's lines: the book no longer shows it. */
+export async function deleteEvent(eventId: string): Promise<void> {
+  await expectNoContent(await api(`/api/events/${encodeURIComponent(eventId)}`, { method: "DELETE" }));
+}
+
 /** The user's bulletin board; every character sees it. */
 export async function getBulletin(): Promise<Bulletin> {
   return json(await api("/api/bulletin"));

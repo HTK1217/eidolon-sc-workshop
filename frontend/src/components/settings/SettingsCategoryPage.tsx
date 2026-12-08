@@ -8,6 +8,7 @@ import { CallSettings } from "@/components/CallSettings";
 import { CyclesSettings } from "@/components/CyclesSettings";
 import { DataPackageSettings } from "@/components/DataPackageSettings";
 import { DeleteAccount } from "@/components/DeleteAccount";
+import { EventBookSettings } from "@/components/settings/EventBookSettings";
 import { MemoriesSettings } from "@/components/MemoriesSettings";
 import { MomentsSettings } from "@/components/MomentsSettings";
 import { NotebookSettings } from "@/components/settings/NotebookSettings";
@@ -20,8 +21,8 @@ import { SignOutSettings } from "@/components/SignOutSettings";
 import { StatsSettings } from "@/components/StatsSettings";
 import type { SettingsCategory } from "@/lib/settingsCategory";
 
-/** 各类二级页面的内容，按 spec「设置：二级」。记忆、工作笔记本、公告板和统计自己带页首末端的操作，整页由它们画。 */
-const PANELS: Record<Exclude<SettingsCategory, "memories" | "notebook" | "bulletin" | "stats">, ReactNode> = {
+/** 各类二级页面的内容，按 spec「设置：二级」。记忆、事件簿、工作笔记本、公告板和统计自己带页首末端的操作，整页由它们画。 */
+const PANELS: Record<Exclude<SettingsCategory, "memories" | "events" | "notebook" | "bulletin" | "stats">, ReactNode> = {
   profile: <ProducerProfileSettings />,
   call: <CallSettings />,
   "reach-outs": <ReachOutsSettings />,
@@ -44,6 +45,7 @@ const PANELS: Record<Exclude<SettingsCategory, "memories" | "notebook" | "bullet
 /** 设置一类的二级页面。 */
 export function SettingsCategoryPage({ category }: { category: SettingsCategory }) {
   if (category === "memories") return <MemoriesSettings />;
+  if (category === "events") return <EventBookSettings />;
   if (category === "notebook") return <NotebookSettings />;
   if (category === "bulletin") return <BulletinSettings />;
   if (category === "stats") return <StatsSettings />;

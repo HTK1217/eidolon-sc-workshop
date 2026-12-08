@@ -127,6 +127,7 @@ from eidolon.affinity import (
     warns,
 )
 from eidolon.affinity_judge import AffinityJudge
+from eidolon.character_events import CharacterEvents, events_lines
 from eidolon.characters import Character
 from eidolon.clock import Clock
 from eidolon.config import FishAudioModel, ImageSettings
@@ -683,6 +684,7 @@ class ConversationEngine:
         notebook: Notebook | None = None,
         bulletin: Bulletin | None = None,
         group_memories: GroupMemories | None = None,
+        event_books: CharacterEvents | None = None,
     ) -> None:
         """Without `retrieval`, turns carry no story or character facts and find no
         memories. Each turn reads only the conversation's latest turns, as many as
@@ -694,7 +696,7 @@ class ConversationEngine:
         or without the judge model, no turn has a photo. Each turn recorded is told to
         `happenings`, if any. What she knows of now, in turns and reaching out alike,
         `her_now` gives; where her cycle has her it reads too, for what she is judged by
-        and told of gifts."""
+        and told of gifts. Without `event_books`, turns carry no event book."""
         self._db = db
         self._store = store
         self._characters = characters
@@ -712,6 +714,7 @@ class ConversationEngine:
         self._notebook = notebook
         self._bulletin = bulletin
         self._group_memories = group_memories
+        self._event_books = event_books
         self._her_now = her_now
         self._ended_listeners: list[Callable[[str, EndsFor], None]] = []
         self._cooled_listeners: list[Callable[[str, str, datetime], None]] = []
@@ -905,6 +908,13 @@ class ConversationEngine:
             if self._group_memories is not None
             else None
         )
+        # Her own event book: caught up before the prompt is built, then what it tells her.
+        events = (
+            await self._event_books.for_prompt(
+                conversation.user_id, character.id, timezone, text
+            )
+            if self._event_books is not None else []
+        )
         prompt = self._prompt(
             character, world_prompt, producer_prompt(profile),
             chat_history(messages, turns),
@@ -914,6 +924,7 @@ class ConversationEngine:
                     known, occasion, now, timezone, profile, last_contact, affinity_lines,
                     known_weather,
                 ),
+                *events_lines(events),
                 *_moments_told(known, now, timezone, affinity),
                 *_letters_told(read.letters),
                 *([about_photo] if about_photo else []),

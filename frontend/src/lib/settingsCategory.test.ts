@@ -39,10 +39,11 @@ describe("一级列表有哪几类", () => {
     ]);
   });
 
-  it("工作笔记本紧跟在记忆后面，公告板跟在笔记本后面", () => {
+  it("事件簿紧跟在记忆后面，工作笔记本跟在事件簿后面，公告板再跟在后头", () => {
     expect(settingsGroups({ reachOuts: false, moments: false, cycles: false })[0]).toEqual([
       "profile",
       "memories",
+      "events",
       "notebook",
       "bulletin",
       "stats",
@@ -51,7 +52,7 @@ describe("一级列表有哪几类", () => {
 
   it("账号里没有搭话、朋友圈、周期（部署者没开）时没有这几类，别的照旧", () => {
     expect(settingsGroups({ reachOuts: null, moments: null, cycles: null })).toEqual([
-      ["profile", "memories", "notebook", "bulletin", "stats"],
+      ["profile", "memories", "events", "notebook", "bulletin", "stats"],
       ["call", "appearance", "own-keys"],
       ["sign-in", "data-package"],
       ["about"],

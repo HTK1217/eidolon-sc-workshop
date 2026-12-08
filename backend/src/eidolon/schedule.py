@@ -157,6 +157,11 @@ ALREADY_SAVED = "这项工作已经保存过了"
 _WEEKDAYS = "一二三四五六日"
 _DAYS_FROM_TODAY = {-2: "前天", -1: "昨天", 0: "今天", 1: "明天", 2: "后天"}
 
+_PLACED_JOB_COLUMNS = (
+    "j.id, j.character_id, j.name, j.note, j.category, j.length, j.slots, j.minted"
+)
+"""The columns a placement's job is read with, shared by the reads that join it."""
+
 _HER_JOBS = (
     "制作人给你排了这些工作（已经开始的工作不会变；还没开始的，制作人可能在开始前改期或撤下，"
     "以你看到的日程为准）："
@@ -629,8 +634,8 @@ class Schedules:
         # Their weeks are where they are: any of these may have a job done on `day` in Tokyo.
         weeks = sorted({monday_of(day + timedelta(days=d)).isoformat() for d in (-2, -1, 0, 1)})
         rows = db.execute(
-            "SELECT j.id, j.character_id, j.name, j.note, j.category, j.length, j.slots,"
-            " j.minted, j.listed_id, p.week, p.day, p.slot FROM schedule_placements p"
+            f"SELECT {_PLACED_JOB_COLUMNS}, j.listed_id, p.week, p.day, p.slot"
+            " FROM schedule_placements p"
             " JOIN weekly_jobs j ON j.id = p.job_id"
             f" WHERE p.user_id = ? AND p.week IN ({', '.join('?' * len(weeks))})",
             (user_id, *weeks),
@@ -645,6 +650,48 @@ class Schedules:
         for each in sorted(done, key=lambda d: d.done_at):
             by_character.setdefault(each.job.character_id, []).append(each)
         return by_character
+
+    async def recent_done(
+        self, user_id: str, days: int, device_timezone: str | None
+    ) -> list[HerJob] | None:
+        """Her jobs the producer saved that are done in the last `days` days where they are,
+        earliest first: what the event book catches up on. None while schedules are off.
+        Reads only: draws and counts none."""
+        if not self._is_on():
+            return None
+        return await self._db.read(
+            self._recent_done, user_id, days, device_timezone, self._clock()
+        )
+
+    def _recent_done(
+        self,
+        db: sqlite3.Connection,
+        user_id: str,
+        days: int,
+        device_timezone: str | None,
+        now: datetime,
+    ) -> list[HerJob]:
+        """The user's jobs done on the last `days` days where they are, at `now`, in order;
+        nothing of the weeks gone and nothing to come."""
+        _, local = _local(db, user_id, device_timezone, now)
+        this_week = monday_of(local.date())
+        first_day = local.date() - timedelta(days=days - 1)
+        rows = db.execute(
+            f"SELECT {_PLACED_JOB_COLUMNS}, p.week, p.day, p.slot"
+            " FROM schedule_placements p"
+            " JOIN weekly_jobs j ON j.id = p.job_id"
+            " WHERE p.user_id = ? AND p.week >= ? AND p.week <= ?"
+            " ORDER BY p.week, p.day, p.slot, j.character_id, j.id",
+            (user_id, monday_of(first_day).isoformat(), this_week.isoformat()),
+        ).fetchall()
+        done: list[HerJob] = []
+        for *job, week, day, slot in rows:
+            her = HerJob(_job(*job), date.fromisoformat(week), day, slot)
+            if her.week + timedelta(days=her.day) < first_day:
+                continue
+            if is_done(local, this_week, her.week, her.day, her.slot, her.job.length):
+                done.append(her)
+        return done
 
     async def _read_first(
         self, body: Callable[[sqlite3.Connection, datetime, bool, bool], T | None]
