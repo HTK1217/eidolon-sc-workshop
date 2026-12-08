@@ -155,7 +155,7 @@ export const zh = {
     /** 用户的话还在发给后端。 */
     sending: "正在发出…",
     /** 她的话在后台一句一句写，写一句页面上就多一句。 */
-    replying: "她们正在回复…",
+    replying: "她们正在说话；你可以先打完，等这一句说完再发。",
     autoRunning: (n: number, most: number) => `自动对话中 · 本话题 ${n}/${most} 句`,
     autoNext: (seconds: number) => `${seconds} 秒后下一句`,
     /** 自动对话停下时，页首下面一行说明原因；自己手动关掉时不写。 */
