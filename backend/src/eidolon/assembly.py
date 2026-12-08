@@ -43,6 +43,7 @@ from eidolon.bar_facts import BarFacts
 from eidolon.bar_lines import bar_lines_path, check_bar_lines, load_bar_lines
 from eidolon.bar_visits import bar_visits_path, check_bar_visits, load_bar_visits
 from eidolon.call import Calls, Speech, SpeechServices
+from eidolon.character_events import CharacterEvents
 from eidolon.characters import Character, load_characters
 from eidolon.drink_catalog import check_bar_tastes, drinks_path, load_drink_catalog
 from eidolon.gift_catalog import Gift, check_liked_gifts, gifts_path, load_gift_catalog
@@ -134,6 +135,8 @@ class Backend:
     titles: Titles
     notebook: Notebook
     """Every user's work notes, one notebook for each character."""
+    event_books: CharacterEvents
+    """Every user's event books, one for each character: what she has lived through."""
     bulletin: Bulletin
     """Every user's bulletin board, which all of their characters see."""
     groups: Groups
@@ -481,6 +484,7 @@ def build(
     weathers = Weathers(clock, weather_transport)
     closers.append(weathers.aclose)
     notebook = Notebook(database)
+    character_events = CharacterEvents(database, schedules, characters, clock)
     bulletin = Bulletin(database)
     her_now = HerNow(
         characters, world, schedules, cycles, affinities,
@@ -491,11 +495,12 @@ def build(
     engine = ConversationEngine(
         database, store, characters, gift_catalog, memories, titles, clock, her_now, retrieval,
         lambda: config.history_turns, world, affinities, config.affinity_judge(), photos,
-        happenings, notebook, bulletin, group_memories,
+        happenings, notebook, bulletin, group_memories, event_books=character_events,
     )
     groups = Groups(
         database, clock, characters, config, notebook, bulletin, affinities, world,
         group_memories=group_memories, memories=memories, schedules=schedules,
+        event_books=character_events,
     )
     admissions = Admissions(
         usage, activity, own_keys, cooldown_until=affinities.cooldown_until
@@ -541,6 +546,7 @@ def build(
         memories=memories,
         titles=titles,
         notebook=notebook,
+        event_books=character_events,
         bulletin=bulletin,
         groups=groups,
         group_memories=group_memories,

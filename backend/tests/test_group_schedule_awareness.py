@@ -57,6 +57,14 @@ def test_a_schedule_with_only_next_week_has_no_remaining_this_week() -> None:
     assert remaining_this_week(schedule) == 0
 
 
+def schedule_part(system: str) -> str:
+    """The schedule part of a group's system prompt: from「# 你的日程」to the next section,
+    so that what her event book says of a job done is not taken for the schedule's."""
+    start = system.index("# 你的日程")
+    end = system.find("\n# ", start + 1)
+    return system[start:] if end < 0 else system[start:end]
+
+
 async def test_each_member_is_told_only_her_own_schedule(
     make_client: ClientFactory, settings: Settings
 ) -> None:
@@ -93,7 +101,8 @@ async def test_each_member_is_told_only_her_own_schedule(
     assert "# 你的日程" in mano
     assert "你正在休息日" in mano
     assert "这周你还有 1 项安排。" in mano
-    assert "晨跑" not in mano, "做完的不算"
+    assert "晨跑" not in schedule_part(mano), "日程里不列做完的；她的事件簿另有一条"
+    assert "- 9月22日 晨跑：说明" in mano
     assert "摄影" not in mano, "不能知道别的成员的安排"
 
     assert "# 你的日程" in kogane

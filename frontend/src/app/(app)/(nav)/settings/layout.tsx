@@ -17,6 +17,7 @@ import {
   BulletinIcon,
   CyclesIcon,
   DataPackageIcon,
+  EventBookIcon,
   MemoriesIcon,
   MomentsIcon,
   NotebookIcon,
@@ -33,6 +34,7 @@ const t = copy.settings;
 const ICONS = {
   profile: ProfileIcon,
   memories: MemoriesIcon,
+  events: EventBookIcon,
   notebook: NotebookIcon,
   bulletin: BulletinIcon,
   stats: StatsIcon,

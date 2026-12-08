@@ -68,6 +68,7 @@ from eidolon.admin_prices_api import add_admin_price_routes
 from eidolon.announcements_api import add_announcement_routes
 from eidolon.bar_api import add_bar_routes
 from eidolon.calendar_api import add_calendar_routes
+from eidolon.character_events_api import add_character_event_routes
 from eidolon.cycles_api import add_cycle_routes
 from eidolon.letters_api import add_letter_routes
 from eidolon.moments_api import add_moment_routes
@@ -464,6 +465,7 @@ def create_app(backend: Backend) -> FastAPI:
     add_announcement_routes(app, backend)
     add_gift_routes(app, backend)
     add_notebook_routes(app, backend)
+    add_character_event_routes(app, backend)
     add_bulletin_routes(app, backend)
     add_group_routes(app, backend)
     add_job_template_routes(app, backend)

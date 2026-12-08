@@ -33,6 +33,7 @@ from PIL import Image, ImageOps, UnidentifiedImageError
 
 from eidolon.affinity import Affinities, Status, tier_prompt
 from eidolon.bulletin import Bulletin, bulletin_lines
+from eidolon.character_events import CharacterEvents, events_lines
 from eidolon.characters import Character
 from eidolon.clock import Clock
 from eidolon.data_access import Database
@@ -241,6 +242,7 @@ class Groups:
         group_memories: GroupMemories | None = None,
         memories: Memories | None = None,
         schedules: Schedules | None = None,
+        event_books: CharacterEvents | None = None,
     ) -> None:
         self._db = db
         self._clock = clock
@@ -253,6 +255,7 @@ class Groups:
         self._group_memories = group_memories
         self._memories = memories
         self._schedules = schedules
+        self._event_books = event_books
         self._busy: set[str] = set()
         """Groups answering or talking on their own right now."""
         self._tasks: dict[str, asyncio.Task[None]] = {}
@@ -1128,6 +1131,11 @@ class Groups:
             await self._schedules.hers(user_id, character.id, timezone)
             if self._schedules is not None else None
         )
+        # Her own event book, read for the one speaking: never another member's.
+        events = (
+            await self._event_books.for_prompt(user_id, character.id, timezone, mentioned)
+            if self._event_books is not None else []
+        )
         everyone = "、".join([name for name in roster if name])
         intro = (
             f"# 这个群\n{chat.intro}\n"
@@ -1174,6 +1182,7 @@ class Groups:
                 producer_prompt(profile),
                 now_prompt(profile, now, timezone, "typing", tier_prompt(member.status)),
                 *_her_schedule_lines(schedule),
+                *events_lines(events),
                 *notes_lines(notes),
                 *bulletin_lines(board),
                 *remembered,
