@@ -87,6 +87,8 @@ export function WorkgroupChat({
   const [newBusy, setNewBusy] = useState(false);
   const [narrationOn, setNarrationOn] = useState(false);
   const [draft, setDraft] = useState("");
+  const draftRef = useRef("");
+  const typing = useRef(false);
   const bottom = useRef<HTMLDivElement | null>(null);
 
   const byId = useMemo(
@@ -107,6 +109,7 @@ export function WorkgroupChat({
   useEffect(() => {
     setGroup(null);
     setDraft("");
+    draftRef.current = "";
     setNarrationOn(false);
     setSendFailed(false);
     load();
@@ -129,10 +132,14 @@ export function WorkgroupChat({
   }, [groupId]);
   useEffect(() => {
     if (count === 0) return;
-    bottom.current?.scrollIntoView({
-      behavior: beenThere.current ? "smooth" : "auto",
-      block: "end",
-    });
+    // Don't pull the view away from a half-typed line when automatic talk inserts a line.
+    const typingHere = typing.current && draftRef.current.trim().length > 0;
+    if (!typingHere) {
+      bottom.current?.scrollIntoView({
+        behavior: beenThere.current ? "smooth" : "auto",
+        block: "end",
+      });
+    }
     beenThere.current = true;
     // 多了一句，左边列表的最后一句也要跟上，不等它自己那 15 秒的轮询。
     workgroupsChanged();
@@ -149,6 +156,7 @@ export function WorkgroupChat({
       (state) => {
         setGroup(state);
         setDraft("");
+        draftRef.current = "";
         setSending(false);
         workgroupsChanged();
       },
@@ -187,6 +195,7 @@ export function WorkgroupChat({
       (state) => {
         setGroup(state);
         setDraft("");
+        draftRef.current = "";
         setAskingNew(false);
         setNewBusy(false);
         workgroupsChanged();
@@ -324,16 +333,25 @@ export function WorkgroupChat({
         <div className="flex w-full items-end gap-2">
           <Textarea
             value={draft}
-            onChange={(event) => setDraft(event.target.value)}
+            onChange={(event) => {
+              setDraft(event.target.value);
+              draftRef.current = event.target.value;
+            }}
+            onFocus={() => {
+              typing.current = true;
+            }}
+            onBlur={() => {
+              typing.current = false;
+            }}
             onKeyDown={(event) => {
-              if (event.key === "Enter" && !event.shiftKey) {
+              if (event.key === "Enter" && !event.shiftKey && !group?.replying && !sending) {
                 event.preventDefault();
                 send();
               }
             }}
             placeholder={narrationOn ? t.narrationPlaceholder : t.placeholder}
             aria-label={narrationOn ? t.narrationPlaceholder : t.placeholder}
-            disabled={!group || sending || group.replying}
+            disabled={!group || sending}
             rows={1}
             className="max-h-32 min-h-9 flex-1 resize-none"
           />
@@ -344,7 +362,7 @@ export function WorkgroupChat({
             aria-pressed={narrationOn}
             aria-label={t.narration}
             onClick={() => setNarrationOn((on) => !on)}
-            disabled={!group || sending || group.replying}
+            disabled={!group || sending}
             className="shrink-0"
           >
             {t.narration}
